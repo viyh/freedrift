@@ -7,7 +7,6 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.os.PowerManager
@@ -23,7 +22,6 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import io.github.viyh.freedrift.audio.LastSessionRef
 import io.github.viyh.freedrift.audio.Scene
@@ -361,12 +359,8 @@ class MainActivity : ComponentActivity() {
     ) { /* no-op */ }
 
     private fun maybeRequestNotificationPermission() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                this, Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) requestNotifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
+        val granted = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        if (!granted) requestNotifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
     private fun isBatteryExempt(): Boolean {

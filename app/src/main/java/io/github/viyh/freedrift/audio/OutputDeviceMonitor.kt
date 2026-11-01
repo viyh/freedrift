@@ -7,11 +7,9 @@ import android.content.IntentFilter
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import androidx.core.content.ContextCompat
 
 /** A headphone-style output (wired, USB, Bluetooth, hearing aid), as far as Android identifies it. */
 data class OutputDevice(val type: Int, val name: String, val address: String) {
@@ -40,7 +38,7 @@ data class OutputDevice(val type: Int, val name: String, val address: String) {
         fun from(info: AudioDeviceInfo) = OutputDevice(
             type = info.type,
             name = info.productName?.toString().orEmpty(),
-            address = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.address.orEmpty() else "",
+            address = info.address,
         )
     }
 }
@@ -89,11 +87,10 @@ class OutputDeviceMonitor(
 
     fun start() {
         headphones(audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)).forEach { connected += it.key }
-        ContextCompat.registerReceiver(
-            context,
+        context.registerReceiver(
             noisyReceiver,
             IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
-            ContextCompat.RECEIVER_NOT_EXPORTED,
+            Context.RECEIVER_NOT_EXPORTED,
         )
         audioManager.registerAudioDeviceCallback(deviceCallback, Handler(Looper.getMainLooper()))
     }
@@ -110,16 +107,9 @@ class OutputDeviceMonitor(
     fun isConnected(device: OutputDevice): Boolean =
         headphones(audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)).any { it.sameAs(device) }
 
-    /**
-     * Whether media currently plays through headphones, or null where the platform can't
-     * say (before Android 13).
-     */
-    fun mediaRoutedToHeadphones(): Boolean? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
-        return runCatching {
-            audioManager.getAudioDevicesForAttributes(MEDIA_ATTRIBUTES).any { it.type in HEADPHONE_TYPES }
-        }.getOrNull()
-    }
+    /** Whether media currently plays through headphones. */
+    fun mediaRoutedToHeadphones(): Boolean =
+        audioManager.getAudioDevicesForAttributes(MEDIA_ATTRIBUTES).any { it.type in HEADPHONE_TYPES }
 
     private fun headphones(devices: Array<out AudioDeviceInfo>): List<OutputDevice> =
         devices.filter { it.isSink && it.type in HEADPHONE_TYPES }.map(OutputDevice::from)

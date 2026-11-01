@@ -11,14 +11,11 @@
         android:name=".FreeDriftApp"
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
-        android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@style/Theme.FreeDrift"
-        tools:targetApi="31"
-        xmlns:tools="http://schemas.android.com/tools">
+        android:theme="@style/Theme.FreeDrift">
 
         <!-- Compose redraws for these changes itself; recreating the Activity would drop
              unsaved editor changes and re-run the launch-time auto-resume. -->

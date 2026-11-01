@@ -3,9 +3,7 @@ package io.github.viyh.freedrift.audio
 import android.app.ActivityManager
 import android.app.ApplicationExitInfo
 import android.content.Context
-import android.os.Build
 import android.util.Log
-import androidx.annotation.RequiresApi
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -66,11 +64,10 @@ object PlaybackLog {
         entries.joinToString("\n") { "${formatTime(it.at)}  ${it.message}" }
 
     /**
-     * Logs how earlier app processes ended, when Android recorded it (Android 11+). If the
-     * system kills or crashes the app overnight, this is the only trace left behind.
+     * Logs how earlier app processes ended, as Android recorded it. If the system kills or
+     * crashes the app overnight, this is the only trace left behind.
      */
     fun recordProcessExits(context: Context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val lastSeen = prefs.getLong(KEY_LAST_EXIT_SEEN, 0L)
         val exits = runCatching {
@@ -88,7 +85,6 @@ object PlaybackLog {
         }
     }
 
-    @RequiresApi(Build.VERSION_CODES.R)
     private fun describe(info: ApplicationExitInfo): String {
         val reason = when (info.reason) {
             ApplicationExitInfo.REASON_LOW_MEMORY -> "killed by the system to free memory"

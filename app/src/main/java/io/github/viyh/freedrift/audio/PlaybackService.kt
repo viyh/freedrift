@@ -17,8 +17,6 @@ import android.view.KeyEvent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.annotation.OptIn
-import androidx.core.app.ServiceCompat
-import androidx.core.content.IntentCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.AudioAttributes
@@ -1115,8 +1113,7 @@ class PlaybackService : LifecycleService() {
         val notif = buildMediaNotification()
         if (!isForeground) {
             try {
-                ServiceCompat.startForeground(
-                    this,
+                startForeground(
                     FreeDriftApp.NOTIF_ID,
                     notif,
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
@@ -1154,7 +1151,7 @@ class PlaybackService : LifecycleService() {
 
     private fun demoteFromForeground() {
         if (isForeground) {
-            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            stopForeground(STOP_FOREGROUND_REMOVE)
             isForeground = false
         }
     }
@@ -1288,7 +1285,7 @@ class PlaybackService : LifecycleService() {
                 repeat(ROUTE_CHECKS) {
                     delay(ROUTE_CHECK_INTERVAL_MS)
                     if (reconnectWait !== wait || !outputs.isConnected(device)) return@launch
-                    if (outputs.mediaRoutedToHeadphones() != false) {
+                    if (outputs.mediaRoutedToHeadphones()) {
                         reconnectJob = null
                         if (resumeCurrentWithFade()) log("Resumed: ${device.label} reconnected")
                         return@launch
@@ -1362,7 +1359,7 @@ class PlaybackService : LifecycleService() {
             controllerInfo: MediaSession.ControllerInfo,
             intent: Intent,
         ): Boolean {
-            val key = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+            val key = intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
             if (key?.action == KeyEvent.ACTION_DOWN) {
                 lastMediaKey = KeyEvent.keyCodeToString(key.keyCode).removePrefix("KEYCODE_")
                 lastMediaKeyAt = SystemClock.elapsedRealtime()
