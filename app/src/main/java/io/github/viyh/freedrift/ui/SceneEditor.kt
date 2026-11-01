@@ -8,9 +8,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -188,7 +190,8 @@ fun SceneEditorScreen(
 
 /**
  * Shared layer-bank UI: a horizontally-scrollable row of vertical sliders.
- * Used both in the editor (editable) and on the now-playing card (live).
+ * Used both in the editor (editable) and on the now-playing card (live). With
+ * [growSliders], the sliders stretch to fill the height the caller gives the bank.
  */
 @Composable
 fun LayerSliderBank(
@@ -197,6 +200,7 @@ fun LayerSliderBank(
     onVolumeChange: (Int, Float) -> Unit,
     onRemove: ((Int) -> Unit)? = null,
     currentVolumes: List<Float>? = null,
+    growSliders: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val scroll = rememberScrollState()
@@ -215,6 +219,7 @@ fun LayerSliderBank(
                 onRemove = if (editable && onRemove != null) {
                     { onRemove(idx) }
                 } else null,
+                growSlider = growSliders,
             )
         }
     }
@@ -227,6 +232,7 @@ private fun LayerColumn(
     volume: Float,
     onVolumeChange: (Float) -> Unit,
     onRemove: (() -> Unit)?,
+    growSlider: Boolean,
 ) {
     // Remember the last non-zero volume so unmuting restores to it rather than to
     // the layer's static default. Updated any time the user drags to a non-zero value.
@@ -243,10 +249,14 @@ private fun LayerColumn(
         onVolumeChange(v)
     }
 
+    val (name, detail) = remember(layer.displayName) { splitQualifier(layer.displayName) }
+
     Surface(
         color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.width(72.dp),
+        modifier = Modifier
+            .width(72.dp)
+            .then(if (growSlider) Modifier.heightIn(max = 420.dp).fillMaxHeight() else Modifier),
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -279,7 +289,7 @@ private fun LayerColumn(
             VerticalSlider(
                 value = volume,
                 onValueChange = onVolumeChangeTracking,
-                modifier = Modifier.height(180.dp).width(48.dp),
+                modifier = (if (growSlider) Modifier.weight(1f) else Modifier.height(180.dp)).width(48.dp),
             )
             Spacer(Modifier.height(4.dp))
             val tooltipState = rememberTooltipState(isPersistent = false)
@@ -289,20 +299,34 @@ private fun LayerColumn(
                 tooltip = { PlainTooltip { Text(layer.displayName) } },
                 state = tooltipState,
             ) {
-                Text(
-                    layer.displayName,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
-                        .height(44.dp)
+                        .height(48.dp)
                         .combinedClickable(
                             onClick = {},
                             onLongClick = { scope.launch { tooltipState.show() } },
                         ),
-                )
+                ) {
+                    Text(
+                        name,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = if (detail == null) 3 else 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                    )
+                    if (detail != null) {
+                        Text(
+                            detail,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
             }
             if (onRemove != null) {
                 IconButton(onClick = onRemove, modifier = Modifier.size(28.dp)) {
@@ -316,6 +340,13 @@ private fun LayerColumn(
             }
         }
     }
+}
+
+/** Splits "Rain (Loud, Trees)" into "Rain" and "Loud, Trees"; other names come back whole. */
+private fun splitQualifier(displayName: String): Pair<String, String?> {
+    val open = displayName.indexOf(" (")
+    if (open <= 0 || !displayName.endsWith(")")) return displayName to null
+    return displayName.substring(0, open) to displayName.substring(open + 2, displayName.length - 1)
 }
 
 /**

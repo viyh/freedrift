@@ -915,7 +915,7 @@ private fun ModeChip(
             contentDescription = if (intermittent)
                 "Intermittent — tap to adjust gap"
             else "Continuous — tap to switch to intermittent",
-            tint = MaterialTheme.colorScheme.primary,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
@@ -1048,7 +1048,7 @@ private fun ScenesTab(
                                 MissingRefWarning("This scene references a sound that's no longer available. Edit to fix.")
                             }
                             IconButton(onClick = { onEditScene(scene) }) {
-                                Icon(Icons.Default.Edit, "Edit", tint = MaterialTheme.colorScheme.primary)
+                                Icon(Icons.Default.Edit, "Edit", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
@@ -1115,7 +1115,7 @@ private fun PlaylistsTab(
                         MissingRefWarning("This playlist references an item that's no longer available. Edit to fix.")
                     }
                     IconButton(onClick = { onEditPlaylist(p) }) {
-                        Icon(Icons.Default.Edit, "Edit", tint = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Default.Edit, "Edit", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -1491,6 +1491,8 @@ private fun ExpandedPlayer(
                 if (state.sceneSession != null) {
                     LayerSliderBank(
                         layers = state.sceneSession.scene.layers,
+                        growSliders = true,
+                        modifier = Modifier.weight(1f, fill = false),
                         editable = false,
                         currentVolumes = state.sceneSession.currentVolumes,
                         onVolumeChange = onSetLayerVolume,
@@ -1503,6 +1505,8 @@ private fun ExpandedPlayer(
                     // since the defaults are already updated as you drag.
                     LayerSliderBank(
                         layers = focusedScene.layers,
+                        growSliders = true,
+                        modifier = Modifier.weight(1f, fill = false),
                         editable = false,
                         currentVolumes = focusedScene.layers.map { it.defaultVolume },
                         onVolumeChange = { idx, v ->
