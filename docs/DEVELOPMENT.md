@@ -122,10 +122,14 @@ app/
         StarterScenes.kt            First-run seeded scene presets
         AppSettings.kt              Global user settings (fade durations,
                                       haptics, etc.) in SharedPreferences
+        OutputDeviceMonitor.kt      Headphone connect/disconnect tracking
+        PlaybackLog.kt              On-device log of what paused/stopped
+                                      playback, plus process exit reasons
       ui/
         HomeScreen.kt               Compose: tabs, mini-player, Now Playing
         SceneEditor.kt              Scene edit screen + shared slider bank
         PlaylistEditor.kt           Playlist edit screen
+        PlaybackLogCard.kt          Settings card + viewer for the playback log
         About.kt                    About card + sound credits dialog
         theme/Theme.kt              Pure-black Material 3 theme
     res/                            icons, strings, themes

@@ -3,6 +3,7 @@ package io.github.viyh.freedrift.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -101,6 +102,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.viyh.freedrift.audio.AppSettings
 import io.github.viyh.freedrift.audio.LastSessionRef
 import io.github.viyh.freedrift.audio.Scene
 import io.github.viyh.freedrift.audio.PlaybackState
@@ -136,6 +138,7 @@ fun HomeScreen(
     appVolume: Float,
     duckOnNotifications: Boolean,
     pauseOnAudioDisconnect: Boolean,
+    resumeOnReconnect: Boolean,
     autoResumeOnLaunch: Boolean,
     hapticFeedback: Boolean,
     screenDimWhilePlaying: Boolean,
@@ -145,6 +148,7 @@ fun HomeScreen(
     onSetAppVolume: (Float) -> Unit,
     onSetDuckOnNotifications: (Boolean) -> Unit,
     onSetPauseOnAudioDisconnect: (Boolean) -> Unit,
+    onSetResumeOnReconnect: (Boolean) -> Unit,
     onSetAutoResumeOnLaunch: (Boolean) -> Unit,
     onSetHapticFeedback: (Boolean) -> Unit,
     onSetScreenDimWhilePlaying: (Boolean) -> Unit,
@@ -422,6 +426,7 @@ fun HomeScreen(
                     timerFadeOutSeconds = timerFadeOutSeconds,
                     duckOnNotifications = duckOnNotifications,
                     pauseOnAudioDisconnect = pauseOnAudioDisconnect,
+                    resumeOnReconnect = resumeOnReconnect,
                     autoResumeOnLaunch = autoResumeOnLaunch,
                     hapticFeedback = hapticFeedback,
                     screenDimWhilePlaying = screenDimWhilePlaying,
@@ -430,6 +435,7 @@ fun HomeScreen(
                     onSetTimerFadeOutSeconds = onSetTimerFadeOutSeconds,
                     onSetDuckOnNotifications = onSetDuckOnNotifications,
                     onSetPauseOnAudioDisconnect = onSetPauseOnAudioDisconnect,
+                    onSetResumeOnReconnect = onSetResumeOnReconnect,
                     onSetAutoResumeOnLaunch = onSetAutoResumeOnLaunch,
                     onSetHapticFeedback = onSetHapticFeedback,
                     onSetScreenDimWhilePlaying = onSetScreenDimWhilePlaying,
@@ -649,6 +655,7 @@ private fun MiniPlayer(
         else -> ""
     }
     val subtitle = when {
+        hasPlayback && !state.isPlaying && state.pausedReason != null -> "Paused · ${state.pausedReason}"
         state.sceneSession != null -> "${state.sceneSession.scene.layers.size} layers"
         state.playlistSession != null ->
             "${state.playlistSession.playlist.name} · ${state.playlistSession.currentIndex + 1} of ${state.playlistSession.playlist.entries.size}"
@@ -1193,6 +1200,7 @@ private fun SettingsTab(
     timerFadeOutSeconds: Int,
     duckOnNotifications: Boolean,
     pauseOnAudioDisconnect: Boolean,
+    resumeOnReconnect: Boolean,
     autoResumeOnLaunch: Boolean,
     hapticFeedback: Boolean,
     screenDimWhilePlaying: Boolean,
@@ -1201,6 +1209,7 @@ private fun SettingsTab(
     onSetTimerFadeOutSeconds: (Int) -> Unit,
     onSetDuckOnNotifications: (Boolean) -> Unit,
     onSetPauseOnAudioDisconnect: (Boolean) -> Unit,
+    onSetResumeOnReconnect: (Boolean) -> Unit,
     onSetAutoResumeOnLaunch: (Boolean) -> Unit,
     onSetHapticFeedback: (Boolean) -> Unit,
     onSetScreenDimWhilePlaying: (Boolean) -> Unit,
@@ -1252,6 +1261,13 @@ private fun SettingsTab(
             onCheckedChange = onSetPauseOnAudioDisconnect,
         )
         SwitchSettingCard(
+            title = "Resume when headphones reconnect",
+            description = "If the same headphones come back within ${AppSettings.RECONNECT_WINDOW_MIN} minutes of dropping out, pick up where playback left off.",
+            checked = resumeOnReconnect,
+            onCheckedChange = onSetResumeOnReconnect,
+            enabled = pauseOnAudioDisconnect,
+        )
+        SwitchSettingCard(
             title = "Resume last session on launch",
             description = "Automatically start playing the last sound or scene when you open the app.",
             checked = autoResumeOnLaunch,
@@ -1292,6 +1308,8 @@ private fun SettingsTab(
             onChange = onSetTimerFadeOutSeconds,
         )
 
+        PlaybackLogCard()
+
         AboutCard()
     }
 }
@@ -1302,13 +1320,16 @@ private fun SwitchSettingCard(
     description: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = RoundedCornerShape(12.dp),
     ) {
         Row(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier
+                .padding(16.dp)
+                .alpha(if (enabled) 1f else 0.5f),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
@@ -1323,7 +1344,7 @@ private fun SwitchSettingCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Switch(checked = checked, onCheckedChange = onCheckedChange)
+            Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
         }
     }
 }
@@ -1400,7 +1421,9 @@ private fun ExpandedPlayer(
         state.current != null -> state.current.displayName
         else -> lastSessionName.orEmpty()
     }
+    val hasPlayback = state.current != null || state.sceneSession != null
     val subtitle = when {
+        hasPlayback && !state.isPlaying && state.pausedReason != null -> "Paused · ${state.pausedReason}"
         state.sceneSession != null -> "${state.sceneSession.scene.layers.size} layers"
         state.playlistSession != null ->
             "${state.playlistSession.playlist.name} · ${state.playlistSession.currentIndex + 1} of ${state.playlistSession.playlist.entries.size}"

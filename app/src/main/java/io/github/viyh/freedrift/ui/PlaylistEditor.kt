@@ -237,7 +237,7 @@ private fun ReorderableCollectionItemScope.EntryRow(
                 value = durationText,
                 onValueChange = { v ->
                     durationText = v.filter { it.isDigit() }.take(4)
-                    durationText.toIntOrNull()?.let(onChangeDuration)
+                    durationText.toIntOrNull()?.takeIf { it > 0 }?.let(onChangeDuration)
                 },
                 label = { Text("min") },
                 singleLine = true,

@@ -14,10 +14,12 @@ object AppSettings {
     private const val KEY_APP_VOLUME = "app_volume"
     private const val KEY_DUCK_ON_NOTIFICATIONS = "duck_on_notifications"
     private const val KEY_PAUSE_ON_AUDIO_DISCONNECT = "pause_on_audio_disconnect"
+    private const val KEY_RESUME_ON_RECONNECT = "resume_on_reconnect"
     private const val KEY_AUTO_RESUME_ON_LAUNCH = "auto_resume_on_launch"
     private const val KEY_HAPTIC_FEEDBACK = "haptic_feedback"
     private const val KEY_SCREEN_DIM_WHILE_PLAYING = "screen_dim_while_playing"
     private const val KEY_LAST_SESSION = "last_session"
+    private const val KEY_LAST_TAB = "last_tab"
     private const val KEY_STARTERS_SEEDED = "starters_seeded"
     private const val KEY_STARTERS_SEEDED_VERSION = "starters_seeded_version"
 
@@ -27,6 +29,7 @@ object AppSettings {
     private const val DEFAULT_APP_VOLUME = 1f
     private const val DEFAULT_DUCK_ON_NOTIFICATIONS = false
     private const val DEFAULT_PAUSE_ON_AUDIO_DISCONNECT = true
+    private const val DEFAULT_RESUME_ON_RECONNECT = true
     private const val DEFAULT_AUTO_RESUME_ON_LAUNCH = true
     private const val DEFAULT_HAPTIC_FEEDBACK = true
     private const val DEFAULT_SCREEN_DIM_WHILE_PLAYING = false
@@ -34,6 +37,9 @@ object AppSettings {
     const val MAX_CROSSFADE_SEC = 30
     const val MAX_FADE_IN_SEC = 30
     const val MAX_TIMER_FADE_OUT_SEC = 120
+
+    /** How long after dropping out the same headphones can reconnect and resume playback. */
+    const val RECONNECT_WINDOW_MIN = 15
 
     private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -78,6 +84,13 @@ object AppSettings {
 
     fun setPauseOnAudioDisconnect(c: Context, v: Boolean) {
         prefs(c).edit().putBoolean(KEY_PAUSE_ON_AUDIO_DISCONNECT, v).apply()
+    }
+
+    fun resumeOnReconnect(c: Context): Boolean =
+        prefs(c).getBoolean(KEY_RESUME_ON_RECONNECT, DEFAULT_RESUME_ON_RECONNECT)
+
+    fun setResumeOnReconnect(c: Context, v: Boolean) {
+        prefs(c).edit().putBoolean(KEY_RESUME_ON_RECONNECT, v).apply()
     }
 
     fun autoResumeOnLaunch(c: Context): Boolean =
@@ -126,6 +139,13 @@ object AppSettings {
 
     fun clearLastSession(c: Context) {
         prefs(c).edit().remove(KEY_LAST_SESSION).apply()
+    }
+
+    /** Name of the tab the app was last showing, so the next launch opens on it. */
+    fun lastTab(c: Context): String? = prefs(c).getString(KEY_LAST_TAB, null)
+
+    fun setLastTab(c: Context, name: String) {
+        prefs(c).edit().putString(KEY_LAST_TAB, name).apply()
     }
 
     fun startersSeeded(c: Context): Boolean =

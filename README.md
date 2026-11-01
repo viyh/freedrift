@@ -9,7 +9,7 @@ A minimal, ad-free Android sleep-sounds app. Plays loopable ambient sounds and m
 - **Playlists** — sequences of sounds or scenes with per-entry duration and crossfade.
 - **Sleep timer** — 15 / 30 / 60 / 90 minute presets or custom; fades out gently at the end.
 - **Bedside-friendly controls** — big tap-or-long-press play button, optional haptic feedback, and a "keep screen dim while playing" mode.
-- **Smart behavior** — pauses when Bluetooth or headphones disconnect, auto-resumes last session on launch, reacts to notifications with a configurable duck-or-pause.
+- **Smart behavior** — pauses when Bluetooth or headphones disconnect and picks back up if the same ones reconnect, auto-resumes last session on launch, reacts to notifications with a configurable duck-or-pause, and keeps an on-device playback log of anything that paused or stopped it.
 - **Full lockscreen and notification media controls** — play / pause respects the fade you configured.
 - **Bring your own sounds** — add `.ogg` / `.mp3` / `.flac` / `.wav` files via the system file picker.
 - **Pure-black dark UI**, designed to stay out of the way at 3 AM.

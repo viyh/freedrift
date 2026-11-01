@@ -16,6 +16,7 @@ import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -42,6 +43,7 @@ import io.github.viyh.freedrift.ui.SceneEditorScreen
 import io.github.viyh.freedrift.ui.PlaylistEditorScreen
 import io.github.viyh.freedrift.ui.Tab
 import io.github.viyh.freedrift.ui.theme.FreeDriftTheme
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -92,11 +94,15 @@ class MainActivity : ComponentActivity() {
     // (which would re-trigger playback when the user returns from Settings).
     private var autoResumeChecked = false
 
+    /** Mirrors the bound service's state; replaced on every bind so collectors don't pile up. */
+    private var stateJob: Job? = null
+
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
             val s = (binder as PlaybackService.LocalBinder).service()
             service = s
-            lifecycleScope.launch {
+            stateJob?.cancel()
+            stateJob = lifecycleScope.launch {
                 s.state.collect { _state.value = it }
             }
             if (!autoResumeChecked) {
@@ -111,6 +117,7 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun onServiceDisconnected(name: ComponentName) {
+            stateJob?.cancel()
             service = null
         }
     }
@@ -138,8 +145,9 @@ class MainActivity : ComponentActivity() {
 
                 // Simple state-based navigation. Tab state lives here so editor round-trips preserve it.
                 var editor: EditorTarget? by remember { mutableStateOf(null) }
-                var tab: Tab by remember { mutableStateOf(Tab.SOUNDS) }
+                var tab: Tab by remember { mutableStateOf(savedTab()) }
                 val tabHistory = remember { mutableStateListOf<Tab>() }
+                LaunchedEffect(tab) { AppSettings.setLastTab(this@MainActivity, tab.name) }
 
                 val smartDefaultTab: Tab = when {
                     st.sceneSession != null -> Tab.SCENES
@@ -194,6 +202,7 @@ class MainActivity : ComponentActivity() {
                         appVolume = st.appVolume,
                         duckOnNotifications = st.duckOnNotifications,
                         pauseOnAudioDisconnect = st.pauseOnAudioDisconnect,
+                        resumeOnReconnect = st.resumeOnReconnect,
                         autoResumeOnLaunch = autoResumeOnLaunch.collectAsState().value,
                         hapticFeedback = hapticFeedback.collectAsState().value,
                         screenDimWhilePlaying = screenDimWhilePlaying.collectAsState().value,
@@ -214,6 +223,7 @@ class MainActivity : ComponentActivity() {
                         onSetAppVolume = { v -> service?.setAppVolume(v) },
                         onSetDuckOnNotifications = { v -> service?.setDuckOnNotifications(v) },
                         onSetPauseOnAudioDisconnect = { v -> service?.setPauseOnAudioDisconnect(v) },
+                        onSetResumeOnReconnect = { v -> service?.setResumeOnReconnect(v) },
                         onSetAutoResumeOnLaunch = { v ->
                             AppSettings.setAutoResumeOnLaunch(this, v)
                             _autoResumeOnLaunch.value = v
@@ -226,29 +236,13 @@ class MainActivity : ComponentActivity() {
                             AppSettings.setScreenDimWhilePlaying(this, v)
                             _screenDimWhilePlaying.value = v
                         },
-                        onPlay = { source ->
-                            ContextCompat.startForegroundService(
-                                this,
-                                Intent(this, PlaybackService::class.java)
-                            )
-                            service?.playSingle(source)
-                        },
-                        onPlayPlaylist = { playlist ->
-                            ContextCompat.startForegroundService(
-                                this,
-                                Intent(this, PlaybackService::class.java)
-                            )
-                            service?.playPlaylist(playlist)
-                        },
+                        // The service puts itself in the started + foreground state when
+                        // playback begins, so it outlives this Activity's binding.
+                        onPlay = { source -> service?.playSingle(source) },
+                        onPlayPlaylist = { playlist -> service?.playPlaylist(playlist) },
                         onEditPlaylist = { editor = EditorTarget.PlaylistEdit(it) },
                         onNewPlaylist = { editor = EditorTarget.PlaylistEdit(null) },
-                        onPlayScene = { scene ->
-                            ContextCompat.startForegroundService(
-                                this,
-                                Intent(this, PlaybackService::class.java)
-                            )
-                            service?.playScene(scene)
-                        },
+                        onPlayScene = { scene -> service?.playScene(scene) },
                         onEditScene = { editor = EditorTarget.SceneEdit(it) },
                         onNewScene = { editor = EditorTarget.SceneEdit(null) },
                         onReorderScenes = { newOrder ->
@@ -319,11 +313,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun savedTab(): Tab =
+        AppSettings.lastTab(this)?.let { name -> Tab.entries.firstOrNull { it.name == name } } ?: Tab.SOUNDS
+
     private fun resumeLastSession(ref: LastSessionRef?) {
         if (ref == null) return
-        ContextCompat.startForegroundService(
-            this, Intent(this, PlaybackService::class.java)
-        )
         when (ref.kind) {
             LastSessionRef.Kind.SOUND -> {
                 val src = (_sounds.value).firstOrNull { it.id == ref.targetId }
@@ -357,6 +351,8 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         runCatching { unbindService(connection) }
+        stateJob?.cancel()
+        stateJob = null
         service = null
     }
 

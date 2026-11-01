@@ -20,8 +20,11 @@
         tools:targetApi="31"
         xmlns:tools="http://schemas.android.com/tools">
 
+        <!-- Compose redraws for these changes itself; recreating the Activity would drop
+             unsaved editor changes and re-run the launch-time auto-resume. -->
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|fontScale|uiMode|keyboard|keyboardHidden|navigation|locale|layoutDirection"
             android:exported="true"
             android:theme="@style/Theme.FreeDrift">
             <intent-filter>
