@@ -149,5 +149,6 @@ sounds-originals/                   pre-q3 source OGGs (gitignored)
 
 - **Colima memory ceiling.** 4 GB isn't enough for R8. `colima stop && colima start --memory 6` is the one-liner.
 - **Colima `system_profiler` hangs.** Unrelated to this project — macOS-side Activation Lock check issue; try toggling Find My off and back on, or log out/in of iCloud.
+- **Colima as a Homebrew service can't reach your phone.** macOS's Local Network privacy silently blocks Colima's network process when `brew services` starts it at login, so `./freedrift pair` / `connect` fail with `protocol fault (couldn't read status message)` or `Connection refused` even though the phone answers from the Mac. Start Colima from a terminal instead: `brew services stop colima`, then `colima stop && colima start`. Stopping the service alone leaves the VM running.
 - **Bind-mounted build I/O.** Gradle up-to-date checks hash every input file on every build, and hashing through bind mounts (gRPC-FUSE / VirtioFS) is noticeably slower than native. Switch the runtime to VirtioFS in settings if your build feels sluggish.
 - **Debug keystore reuse for release.** Convenient for personal sideload (same signing key = `install -r` works between debug/release without uninstall) but not a real signing setup. Do not publish this APK.

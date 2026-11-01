@@ -36,11 +36,20 @@ case "${1:-help}" in
     tools_exec adb shell am start -n "$PKG/.MainActivity"
     ;;
   pair)
-    # usage: ./freedrift pair <host:port> <code>
-    tools_exec adb pair "$2" "$3"
+    # usage: ./freedrift pair <host:port> [code]
+    # Without the code, adb prompts for it.
+    if [ -z "${2:-}" ]; then
+      echo "usage: ./freedrift pair <host:port> [code]"
+      exit 1
+    fi
+    tools_exec adb pair "$2" ${3:+"$3"}
     ;;
   connect)
     # usage: ./freedrift connect <host:port>
+    if [ -z "${2:-}" ]; then
+      echo "usage: ./freedrift connect <host:port>"
+      exit 1
+    fi
     tools_exec adb connect "$2"
     ;;
   devices)
@@ -158,7 +167,7 @@ freedrift dev workflow
 
 Setup (once):
   ./freedrift build                 build the Docker image and APK
-  ./freedrift pair HOST:PORT CODE   pair with your phone (Wireless Debugging)
+  ./freedrift pair HOST:PORT [CODE] pair with your phone (Wireless Debugging)
   ./freedrift connect HOST:PORT     connect to paired phone
 
 Daily:
