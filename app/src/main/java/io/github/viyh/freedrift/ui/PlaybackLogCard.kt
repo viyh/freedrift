@@ -1,5 +1,6 @@
 package io.github.viyh.freedrift.ui
 
+import android.content.ClipData
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,14 +19,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import io.github.viyh.freedrift.audio.PlaybackLog
+import kotlinx.coroutines.launch
 
 /** Settings entry for the on-device playback log: what paused or stopped playback, and when. */
 @Composable
@@ -63,7 +66,8 @@ fun PlaybackLogCard() {
 @Composable
 private fun PlaybackLogDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
     var entries by remember { mutableStateOf(PlaybackLog.entries(context)) }
 
     AlertDialog(
@@ -102,7 +106,10 @@ private fun PlaybackLogDialog(onDismiss: () -> Unit) {
         dismissButton = {
             Row {
                 TextButton(
-                    onClick = { clipboard.setText(AnnotatedString(PlaybackLog.export(entries))) },
+                    onClick = {
+                        val text = PlaybackLog.export(entries)
+                        scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Playback log", text))) }
+                    },
                     enabled = entries.isNotEmpty(),
                 ) { Text("Copy") }
                 TextButton(

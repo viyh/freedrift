@@ -2,7 +2,11 @@ name: freedrift
 
 services:
   build:
-    build: .
+    build:
+      context: .
+      # Always fetch the newest base image (JDK and OS security fixes) when
+      # the image is rebuilt, instead of reusing a cached one.
+      pull: true
     image: freedrift-android:latest
     working_dir: /workspace
     volumes:

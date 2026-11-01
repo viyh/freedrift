@@ -1,6 +1,7 @@
 package io.github.viyh.freedrift.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.alpha
@@ -77,6 +78,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.TopAppBar
@@ -91,7 +93,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -187,7 +188,7 @@ fun HomeScreen(
     // Screen-dim mode: keep the window awake but drop its brightness far below
     // normal, so the phone can play at bedside without auto-locking or lighting
     // up the room. Only active while something is actually playing.
-    val window = (LocalContext.current as? android.app.Activity)?.window
+    val window = LocalActivity.current?.window
     val isPlaying = state.isPlaying
     DisposableEffect(window, screenDimWhilePlaying, isPlaying) {
         val w = window
@@ -722,7 +723,7 @@ private fun MiniPlayer(
             if (state.timerEndsAt != null && state.timerTotalMs != null && state.timerTotalMs > 0) {
                 var remainingMs by remember { mutableIntStateOf(0) }
                 LaunchedEffect(state.timerEndsAt) {
-                    val endsAt = state.timerEndsAt ?: return@LaunchedEffect
+                    val endsAt = state.timerEndsAt
                     while (true) {
                         remainingMs = (endsAt - System.currentTimeMillis())
                             .coerceAtLeast(0L).toInt()
@@ -1130,7 +1131,7 @@ private fun MissingRefWarning(message: String) {
     val tooltipState = rememberTooltipState(isPersistent = false)
     val scope = rememberCoroutineScope()
     TooltipBox(
-        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
         tooltip = { PlainTooltip { Text(message) } },
         state = tooltipState,
     ) {
