@@ -223,6 +223,10 @@ class PlaybackService : LifecycleService() {
 
     // Headphone disconnects ("audio becoming noisy") are handled by the service, not by each
     // ExoPlayer: see the headphones section below.
+    //
+    // Media3's checks for a player stuck while playing are off. On a short loop (Green Noise
+    // is ~10 s) the reported position can stall across a loop boundary while the audio plays
+    // on, and the check would then shut the player down.
     private fun buildPlayer(): ExoPlayer = ExoPlayer.Builder(this)
         .setAudioAttributes(
             AudioAttributes.Builder()
@@ -231,6 +235,8 @@ class PlaybackService : LifecycleService() {
                 .build(),
             false,
         )
+        .setStuckPlayingDetectionTimeoutMs(Int.MAX_VALUE)
+        .setStuckPlayingNotEndingTimeoutMs(Int.MAX_VALUE)
         .build()
         .apply {
             repeatMode = Player.REPEAT_MODE_ONE
@@ -1332,16 +1338,19 @@ class PlaybackService : LifecycleService() {
         streak.lastAt = now
         errorStreaks[p] = streak
         val wait = ERROR_RETRY_BACKOFF.getOrNull(streak.count - 1)
+        val detail = error.cause?.message?.let { ": $it" }.orEmpty()
         if (wait == null) {
-            log("Playback error on $name (${error.errorCodeName}); giving up after ${streak.count - 1} retries")
+            log("Playback error on $name (${error.errorCodeName}$detail); giving up after ${streak.count - 1} retries")
             if (loneSound) pauseCurrentImmediate(reason = "playback error")
             return
         }
-        log("Playback error on $name (${error.errorCodeName}); retrying in ${wait.inWholeSeconds}s")
+        log("Playback error on $name (${error.errorCodeName}$detail); retrying in ${wait.inWholeSeconds}s")
         lifecycleScope.launch {
             delay(wait)
             val stillCurrent = p === activePlayer() || p in scenePlayers
-            if (stillCurrent && wantsPlayback && p.playerError != null) p.prepare()
+            // Go by the state, not playerError: Media3 can clear the error while the player
+            // stays idle (it did after its own stuck-player stop, leaving the layer silent).
+            if (stillCurrent && wantsPlayback && p.playbackState == Player.STATE_IDLE) p.prepare()
         }
     }
 
