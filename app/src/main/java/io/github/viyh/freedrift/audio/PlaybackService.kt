@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.max
@@ -403,19 +404,7 @@ class PlaybackService : LifecycleService() {
         if (prevWasScene) {
             val outgoing = scenePlayers.toList()
             scenePlayers.clear() // logically "not current" anymore
-            outgoing.forEach { p ->
-                // Still audible while fading, but intermittent layers shouldn't come back.
-                intermittentJobs.remove(p)?.cancel()
-                soundSettingsForPlayer.remove(p)
-                fadingOutPlayers += p
-                fade(p, logicalVolumes[p] ?: 0f, 0f, crossMs)
-            }
-            lifecycleScope.launch {
-                delay(crossMs.inWholeMilliseconds)
-                // Anything a stop or new scene already released is gone from the set.
-                outgoing.filter { it in fadingOutPlayers }.forEach(::releasePlayer)
-                // Focus is now centralized (all modes), so we keep it held across transitions.
-            }
+            fadeOutAndRelease(outgoing, crossMs)
         } else {
             val outgoing = activePlayer()
             fade(outgoing, logicalVolumes[outgoing] ?: 0f, 0f, crossMs)
@@ -463,67 +452,159 @@ class PlaybackService : LifecycleService() {
      * The caller is responsible for clearing any pre-existing scene pool first.
      */
     private fun startScenePool(scene: Scene, fadeDuration: Duration) {
-        // Pick the layer to bind the MediaSession to. Preference order:
-        //   1. first Continuous layer (so lockscreen shows "playing" immediately — an
-        //      intermittent layer is silent until its random initial delay fires)
-        //   2. otherwise first layer (fallback — lockscreen will briefly show paused)
-        val sessionLayerIdx = scene.layers.indexOfFirst { layer ->
-            SoundSettingsRepository.get(this, layer.soundId).mode == SoundSettings.Mode.CONTINUOUS
-        }.takeIf { it >= 0 } ?: 0
-
-        var sessionPlayer: ExoPlayer? = null
-        val layerPlayers = scene.layers.mapIndexedNotNull { i, layer ->
-            val src = resolveSoundSource(this, layer.soundId) ?: return@mapIndexedNotNull null
-            val p = buildPlayer()
-            val isPrimary = (i == sessionLayerIdx)
-            p.setMediaItem(buildMediaItemForScene(src, scene, isPrimary = isPrimary))
-            p.prepare()
-            applySoundSettings(p, layer.soundId)
-            setLogicalVolume(p, 0f)
-            if (isPrimary) sessionPlayer = p
-            layer to p
+        val resolved = resolveLayers(scene)
+        val playable = scene.copy(layers = resolved.map { it.first })
+        val primary = primaryLayerIndex(playable)
+        val players = resolved.mapIndexed { i, (layer, src) ->
+            buildLayerPlayer(playable, layer, src, isPrimary = i == primary)
         }
-        val newPlayers = layerPlayers.map { it.second }
-        scenePlayers.addAll(newPlayers)
+        scenePlayers.addAll(players)
+        players.getOrNull(primary)?.let { mediaSession?.setPlayer(wrap(it)) }
 
-        // Session binding uses the preferred (or fallback) player.
-        (sessionPlayer ?: newPlayers.firstOrNull())?.let { sp ->
-            val sceneWrap = object : ForwardingPlayer(sp) {
-                override fun play() = resumeFromController()
-                override fun pause() = pauseFromController()
-                override fun getDuration(): Long = C.TIME_UNSET
-                override fun getContentDuration(): Long = C.TIME_UNSET
-            }
-            mediaSession?.setPlayer(sceneWrap)
-        }
-
-        val primaryLayerSource = scene.layers.getOrNull(sessionLayerIdx)?.let {
-            resolveSoundSource(this, it.soundId)
-        }
         _state.update {
             it.copy(
-                current = primaryLayerSource,
+                current = resolved.getOrNull(primary)?.second,
                 isPlaying = true,
                 sceneSession = SceneSession(
-                    scene = scene,
-                    currentVolumes = scene.layers.map { it.defaultVolume.coerceIn(0f, 1f) },
+                    scene = playable,
+                    currentVolumes = playable.layers.map { l -> l.defaultVolume.coerceIn(0f, 1f) },
                 ),
             )
         }
         refreshNotification()
+        players.forEach { startLayer(it, fadeDuration) }
+    }
 
-        // Now start each player. Continuous layers play immediately; Intermittent layers
-        // wait a random 0..2*minGap seconds before their first play so multiple
-        // intermittent layers don't all fire at t=0.
-        layerPlayers.forEach { (layer, p) ->
-            val targetVolume = layer.defaultVolume.coerceIn(0f, 1f)
-            val settings = SoundSettingsRepository.get(this, layer.soundId)
-            if (settings.mode == SoundSettings.Mode.INTERMITTENT) {
-                scheduleIntermittentFirstPlay(p, settings, targetVolume, fadeDuration)
-            } else {
-                p.playWhenReady = true
-                fade(p, 0f, targetVolume, fadeDuration)
+    /**
+     * Brings the playing scene in line with an edit saved in the scene editor. Layers the
+     * edit removed fade out, added ones fade in, and the rest play on at their live levels
+     * unless the edit changed their defaults. Does nothing unless [edited] is playing.
+     */
+    fun applySceneEdit(edited: Scene) {
+        val session = _state.value.sceneSession ?: return
+        if (session.scene.id != edited.id) return
+        val resolved = resolveLayers(edited)
+        val scene = edited.copy(layers = resolved.map { it.first })
+        if (scene == session.scene) return
+
+        val oldLayers = session.scene.layers
+        val oldPlayers = scenePlayers.toList()
+        val match = matchLayers(oldLayers, scene.layers)
+        val playing = _state.value.isPlaying
+
+        val kept = match.filterNotNull().toSet()
+        val dropped = oldPlayers.filterIndexed { i, _ -> i !in kept }
+        // Paused layers are already silent.
+        if (playing) fadeOutAndRelease(dropped, fadeInDuration) else dropped.forEach(::releasePlayer)
+
+        val primary = primaryLayerIndex(scene)
+        val players = resolved.mapIndexed { j, (layer, src) ->
+            match[j]?.let { oldPlayers[it] } ?: buildLayerPlayer(scene, layer, src, isPrimary = j == primary)
+        }
+        val levels = scene.layers.mapIndexed { j, layer ->
+            val default = layer.defaultVolume.coerceIn(0f, 1f)
+            val i = match[j] ?: return@mapIndexed default
+            if (layer.defaultVolume != oldLayers[i].defaultVolume) default
+            else session.currentVolumes.getOrElse(i) { default }
+        }
+        scenePlayers.clear()
+        scenePlayers.addAll(players)
+        _state.update {
+            it.copy(
+                current = resolved.getOrNull(primary)?.second,
+                sceneSession = SceneSession(scene = scene, currentVolumes = levels),
+            )
+        }
+
+        players.getOrNull(primary)?.let { p ->
+            // The lock screen shows this layer's title, which carries the scene's name and
+            // layer count. Same file, so Media3 swaps the item in place without a restart.
+            val item = buildMediaItemForScene(resolved[primary].second, scene, isPrimary = true)
+            if (p.currentMediaItem?.mediaMetadata != item.mediaMetadata) p.replaceMediaItem(0, item)
+            if ((mediaSession?.player as? ForwardingPlayer)?.wrappedPlayer !== p) mediaSession?.setPlayer(wrap(p))
+        }
+        if (playing) {
+            players.forEachIndexed { j, p ->
+                val i = match[j]
+                if (i == null) startLayer(p, fadeInDuration)
+                else if (levels[j] != session.currentVolumes.getOrNull(i)) {
+                    fade(p, logicalVolumes[p] ?: 0f, levels[j], fadeInDuration)
+                }
             }
+        }
+        refreshNotification()
+        log("Applied edits to the playing scene: ${scene.name}")
+    }
+
+    /**
+     * Each layer of [scene] with its sound. A missing file still resolves, to a stand-in
+     * that stays silent; only a sound id in no known format is left out.
+     */
+    private fun resolveLayers(scene: Scene): List<Pair<Layer, SoundSource>> =
+        scene.layers.mapNotNull { layer -> resolveSoundSource(this, layer.soundId)?.let { layer to it } }
+
+    /**
+     * For each layer in [new], the index of the same layer in [old], or null for a layer
+     * [old] doesn't have. Layers pair up by sound, in order, so a sound used twice in a
+     * scene still matches up.
+     */
+    private fun matchLayers(old: List<Layer>, new: List<Layer>): List<Int?> {
+        val unmatched = old.indices.groupByTo(mutableMapOf(), { old[it].soundId }, { it })
+        return new.map { unmatched[it.soundId]?.removeFirstOrNull() }
+    }
+
+    /**
+     * The layer the MediaSession follows: the first Continuous one, so the lock screen shows
+     * "playing" straight away (an Intermittent layer is silent until its first play), or
+     * else the first layer.
+     */
+    private fun primaryLayerIndex(scene: Scene): Int =
+        scene.layers.indexOfFirst { layer ->
+            SoundSettingsRepository.get(this, layer.soundId).mode == SoundSettings.Mode.CONTINUOUS
+        }.takeIf { it >= 0 } ?: 0
+
+    /** A prepared, silent player for one scene layer; [startLayer] brings it in. */
+    private fun buildLayerPlayer(scene: Scene, layer: Layer, src: SoundSource, isPrimary: Boolean): ExoPlayer =
+        buildPlayer().also { p ->
+            p.setMediaItem(buildMediaItemForScene(src, scene, isPrimary = isPrimary))
+            p.prepare()
+            applySoundSettings(p, layer.soundId)
+            setLogicalVolume(p, 0f)
+        }
+
+    /**
+     * Fades scene layer [p] in to its level in the session. A Continuous layer starts now;
+     * an Intermittent one waits a random 0..2*minGap seconds first, so several of them
+     * don't all fire at once.
+     */
+    private fun startLayer(p: ExoPlayer, fadeDuration: Duration) {
+        val settings = soundSettingsForPlayer[p]?.second ?: return
+        if (settings.mode == SoundSettings.Mode.INTERMITTENT) {
+            scheduleIntermittentFirstPlay(p, settings, fadeDuration)
+        } else {
+            p.playWhenReady = true
+            fade(p, 0f, sceneLevel(p), fadeDuration)
+        }
+    }
+
+    /** The session's level for scene layer [p], or 0 when [p] isn't a current layer. */
+    private fun sceneLevel(p: ExoPlayer): Float =
+        _state.value.sceneSession?.currentVolumes?.getOrNull(scenePlayers.indexOf(p)) ?: 0f
+
+    /** Fades [players] out over [duration], then releases them. Intermittent ones don't come back. */
+    private fun fadeOutAndRelease(players: List<ExoPlayer>, duration: Duration) {
+        if (players.isEmpty()) return
+        val ramps = players.map { p ->
+            intermittentJobs.remove(p)?.cancel()
+            soundSettingsForPlayer.remove(p)
+            fadingOutPlayers += p
+            fade(p, logicalVolumes[p] ?: 0f, 0f, duration)
+        }
+        lifecycleScope.launch {
+            // A pause cancels the ramps, which releases the players early; they're silent then.
+            ramps.joinAll()
+            // Anything a stop or new scene already released is gone from the set.
+            players.filter { it in fadingOutPlayers }.forEach(::releasePlayer)
         }
     }
 
@@ -531,7 +612,6 @@ class PlaybackService : LifecycleService() {
     private fun scheduleIntermittentFirstPlay(
         p: ExoPlayer,
         settings: SoundSettings,
-        targetVolume: Float,
         fadeDuration: Duration,
     ) {
         intermittentJobs[p]?.cancel()
@@ -546,7 +626,8 @@ class PlaybackService : LifecycleService() {
             if (!_state.value.isPlaying) return@launch
             p.seekTo(0)
             p.playWhenReady = true
-            fade(p, 0f, targetVolume, fadeDuration)
+            // The level now, not when the wait began: a slider or an edit may have moved it.
+            fade(p, 0f, sceneLevel(p), fadeDuration)
         }
     }
 
@@ -593,13 +674,22 @@ class PlaybackService : LifecycleService() {
 
     fun saveSceneLevels() {
         val session = _state.value.sceneSession ?: return
-        val updated = session.scene.copy(
+        val live = session.scene.copy(
             layers = session.scene.layers.mapIndexed { i, l ->
                 l.copy(defaultVolume = session.currentVolumes.getOrElse(i) { l.defaultVolume })
             }
         )
+        // Only the levels go onto the stored scene. Saving the session's copy whole could
+        // undo an edit made since the scene started, or bring back a deleted scene.
+        val stored = SceneRepository.load(this).firstOrNull { it.id == live.id } ?: return
+        val match = matchLayers(live.layers, stored.layers)
+        val updated = stored.copy(
+            layers = stored.layers.mapIndexed { j, l ->
+                match[j]?.let { i -> l.copy(defaultVolume = live.layers[i].defaultVolume) } ?: l
+            }
+        )
         SceneRepository.upsert(this, updated)
-        _state.update { it.copy(sceneSession = session.copy(scene = updated)) }
+        _state.update { it.copy(sceneSession = session.copy(scene = live)) }
     }
 
     private fun teardownScene() {

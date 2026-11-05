@@ -179,6 +179,8 @@ class MainActivity : ComponentActivity() {
                         availableSounds = snd,
                         onSave = { scene ->
                             SceneRepository.upsert(this, scene)
+                            // A scene that's playing takes the edit right away.
+                            service?.applySceneEdit(scene)
                             reloadScenes()
                             editor = null
                         },
