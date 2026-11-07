@@ -7,9 +7,12 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
+    <!-- Cloud backup is off: Google's nightly backup runs inside the app's process and then
+         kills it, even mid-playback. Setting up a new phone from this one still copies the
+         app's data (data_extraction_rules.xml). -->
     <application
         android:name=".FreeDriftApp"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
