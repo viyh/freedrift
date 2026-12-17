@@ -1,8 +1,0 @@
-.git
-.gradle
-.idea
-build
-app/build
-out
-*.iml
-.DS_Store

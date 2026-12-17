@@ -7,7 +7,7 @@ plugins {
 // About card so it's obvious whether the installed APK matches HEAD.
 fun gitRevision(): String {
     // Bypass git's "dubious ownership" refusal when the repo is bind-mounted
-    // from macOS into the build container (host uid != container root uid).
+    // into the build container (host uid != container root uid).
     fun git(vararg args: String): String = try {
         providers.exec {
             commandLine(listOf("git", "-c", "safe.directory=*") + args)
@@ -20,14 +20,21 @@ fun gitRevision(): String {
     return if (dirty) "$sha-dirty" else sha
 }
 
+// Signing key, passed in by the ./freedrift wrapper. Without it, debug builds
+// use the default debug key and release builds are unsigned.
+val keystorePath = providers.environmentVariable("ANDROID_KEYSTORE_PATH").orNull
+
 android {
     namespace = "io.github.viyh.freedrift"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
+    buildToolsVersion = "37.0.0"
 
     defaultConfig {
         applicationId = "io.github.viyh.freedrift"
-        minSdk = 34
-        targetSdk = 35
+        minSdk = 36
+        targetSdk = 36
         versionCode = 1
         versionName = "0.2.0"
         buildConfigField("String", "GIT_REVISION", "\"${gitRevision()}\"")
@@ -39,32 +46,33 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
     }
 
     signingConfigs {
-        // Reuse the Android SDK debug keystore for release builds too. Fine for
-        // personal sideload sharing — same install UX as debug, no new warnings.
-        // Do NOT use this key for any public distribution.
-        create("debugShared") {
-            storeFile = file(System.getProperty("user.home") + "/.android/debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+        if (keystorePath != null) {
+            create("app") {
+                storeFile = file(keystorePath)
+                storePassword = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD").get()
+                keyAlias = providers.environmentVariable("ANDROID_KEY_ALIAS").get()
+                keyPassword = providers.environmentVariable("ANDROID_KEY_PASSWORD").orNull ?: storePassword
+            }
         }
     }
 
     buildTypes {
         debug {
             isMinifyEnabled = false
+            // The same key as release builds, so either installs over the other.
+            signingConfigs.findByName("app")?.let { signingConfig = it }
         }
         release {
             isMinifyEnabled = true
             // Resource shrinking needs its own big JVM pass on top of R8.
-            // Skip it — the code minifier does the heavy lifting anyway.
+            // Skip it: the code minifier does the heavy lifting anyway.
             isShrinkResources = false
-            signingConfig = signingConfigs.getByName("debugShared")
+            signingConfig = signingConfigs.findByName("app")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -78,14 +86,14 @@ android {
 }
 
 dependencies {
-    val composeBom = platform("androidx.compose:compose-bom:2026.09.00")
+    val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(composeBom)
 
-    implementation("androidx.core:core-ktx:1.19.1")
+    implementation("androidx.core:core-ktx:1.20.0")
     implementation("androidx.activity:activity-compose:1.13.0")
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.11.0")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.0")
-    implementation("androidx.lifecycle:lifecycle-service:2.11.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.11.1")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.1")
+    implementation("androidx.lifecycle:lifecycle-service:2.11.1")
 
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")

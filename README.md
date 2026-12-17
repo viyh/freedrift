@@ -49,7 +49,7 @@ Bundled sounds are under their respective Creative Commons licenses. The in-app 
 
 ## Building from source
 
-The build runs entirely in containers — you only need a Docker-compatible runtime (Colima, Rancher Desktop, OrbStack, Podman with the docker shim, Docker Engine, etc.). The `freedrift` wrapper script does everything else:
+The build runs in Docker, in the `android-build` image (built from the android-build repository), so you only need a Docker-compatible runtime (Colima, Rancher Desktop, OrbStack, Podman with the docker shim, Docker Engine, etc.). Installing onto a phone uses `adb` on the host. The `freedrift` wrapper script does everything else:
 
 ```
 ./freedrift build          # debug APK (fast, unminified)

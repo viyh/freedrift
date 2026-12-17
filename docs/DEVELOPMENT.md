@@ -1,11 +1,12 @@
 # Development
 
-Everything runs inside containers. You don't need a JDK, Android SDK, or Gradle on your host — only a Docker-compatible runtime with the `docker` CLI on `$PATH`.
+The build runs in Docker, in the `android-build` image. You don't need a JDK, Android SDK, or Gradle on your host - only a Docker-compatible runtime with the `docker` CLI on `$PATH`. Device commands use the host's `adb`: a container cannot reach a LAN-attached phone, but the host can.
 
 ## Prerequisites
 
 - A Docker-compatible runtime (Colima, Rancher Desktop, OrbStack, Podman with the docker shim, Docker Engine, etc.)
-- `docker` and `docker compose` available on your shell
+- The `android-build` image, built from the android-build repository
+- `adb` on the host (Android platform-tools)
 - An Android phone (for installing), paired via Wireless Debugging (see below)
 
 R8 minification during `./freedrift release` needs roughly 3 GB of JVM heap inside the container. Colima and Rancher Desktop default to 2–4 GB of VM memory; bump to at least 6 GB if release builds get OOM-killed (e.g. `colima stop && colima start --memory 6`).
@@ -17,14 +18,13 @@ Every workflow goes through `./freedrift`. Run it with no arguments to see the f
 | Command | What it does |
 |---|---|
 | `./freedrift build` | Debug APK → `app/build/outputs/apk/debug/app-debug.apk` |
-| `./freedrift release` | Release APK (R8-minified, signed with the shared debug key) → `app/build/outputs/apk/release/app-release.apk` |
+| `./freedrift release` | Release APK (R8-minified, signed with the app's key) → `app/build/outputs/apk/release/app-release.apk` |
 | `./freedrift install` / `release-install` | `adb install -r` the corresponding APK |
 | `./freedrift run` / `release-run` | build + install + launch in one shot |
 | `./freedrift start` | Launch the already-installed app |
 | `./freedrift uninstall` | Remove the app from the device |
 | `./freedrift clean` | `gradle clean` |
-| `./freedrift shell` | Bash shell inside the tools container |
-| `./freedrift down` | Stop the long-running tools container |
+| `./freedrift shell` | Bash shell inside the build image |
 | `./freedrift ffmpeg <args...>` | Run ffmpeg inside a container with `$HOME` mounted |
 | `./freedrift convert <file> [name]` | Re-encode an audio file as OGG Vorbis q5 and drop it into `assets/sounds/` |
 | `./freedrift clean-assets` | Strip cover art + metadata from existing assets |
@@ -87,19 +87,18 @@ Bumping `STARTERS_VERSION` causes the seeder to upsert any starter scenes whose 
 
 ## Release build
 
-`./freedrift release` builds an R8-minified APK and signs it with the shared Android SDK debug keystore. This keystore is the public default that ships with every Android SDK install — not a distribution secret — which means:
+`./freedrift release` builds an R8-minified APK. Debug and release builds are both signed with the app's own key when `~/.android-signing/freedrift.p12` (or the file `$ANDROID_KEYSTORE` names) exists. The wrapper reads its password from `$ANDROID_KEYSTORE_PASSWORD` or, on macOS, the login Keychain (service `android-signing`, account `freedrift`). Without a key, release builds come out unsigned.
 
 - The same APK can replace a debug install with no uninstall needed (same signing key).
 - Play Protect will still flag the app as "not scanned" on first install; that's expected for any sideloaded APK.
-- Do **not** use this key for any public distribution on Play or similar. If you want to distribute properly, generate a real keystore and swap the `debugShared` `signingConfigs` entry in `app/build.gradle.kts`.
 
 ProGuard rules live in [`app/proguard-rules.pro`](../app/proguard-rules.pro). If R8 strips something at runtime (crash usually mentions a missing class or `NoSuchMethodError`), add a `-keep` rule for the affected package and rebuild.
 
 ## Project layout
 
 ```
-Dockerfile, docker-compose.yml      build environment
 freedrift                           dev workflow wrapper
+gradlew, gradle/wrapper/            Gradle wrapper
 settings.gradle.kts, build.gradle.kts
 app/
   build.gradle.kts                  module config, signing, minification
@@ -153,6 +152,4 @@ sounds-originals/                   pre-q3 source OGGs (gitignored)
 
 - **Colima memory ceiling.** 4 GB isn't enough for R8. `colima stop && colima start --memory 6` is the one-liner.
 - **Colima `system_profiler` hangs.** Unrelated to this project — macOS-side Activation Lock check issue; try toggling Find My off and back on, or log out/in of iCloud.
-- **Colima as a Homebrew service can't reach your phone.** macOS's Local Network privacy silently blocks Colima's network process when `brew services` starts it at login, so `./freedrift pair` / `connect` fail with `protocol fault (couldn't read status message)` or `Connection refused` even though the phone answers from the Mac. Start Colima from a terminal instead: `brew services stop colima`, then `colima stop && colima start`. Stopping the service alone leaves the VM running.
 - **Bind-mounted build I/O.** Gradle up-to-date checks hash every input file on every build, and hashing through bind mounts (gRPC-FUSE / VirtioFS) is noticeably slower than native. Switch the runtime to VirtioFS in settings if your build feels sluggish.
-- **Debug keystore reuse for release.** Convenient for personal sideload (same signing key = `install -r` works between debug/release without uninstall) but not a real signing setup. Do not publish this APK.

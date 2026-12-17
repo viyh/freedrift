@@ -1,39 +1,69 @@
 #!/usr/bin/env bash
-# freedrift - dev workflow wrapper. Everything runs in Docker.
+# freedrift - dev workflow wrapper.
+#
+# The build runs in Docker, in the android-build image, so no JDK or Android
+# SDK is needed on the host. Device commands use the host's adb: a container
+# cannot reach a LAN-attached phone, but the host can.
 set -euo pipefail
+cd "$(dirname "$0")"
 
 APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
 RELEASE_APK_PATH="app/build/outputs/apk/release/app-release.apk"
 PKG="io.github.viyh.freedrift"
+APP="freedrift"
+KEYSTORE="${ANDROID_KEYSTORE:-$HOME/.android-signing/$APP.p12}"
 
-tools_up() {
-  if ! docker compose ps --services --filter "status=running" | grep -qx tools; then
-    docker compose up -d tools >/dev/null
+# Runs the Gradle wrapper in the android-build image. When the app's keystore
+# exists, builds are signed with it. Its password comes from
+# ANDROID_KEYSTORE_PASSWORD or, on macOS, the login Keychain (service
+# android-signing, account freedrift), and reaches the container on stdin.
+gradlew() {
+  local run=(docker run --rm -i --pull never -v "$PWD:/workspace" -v android-gradle:/root/.gradle)
+  local password=""
+  if [ -f "$KEYSTORE" ]; then
+    password="${ANDROID_KEYSTORE_PASSWORD:-$(security find-generic-password -s android-signing -a "$APP" -w)}"
+    run+=(-v "$KEYSTORE:/run/keystore.p12:ro" -e ANDROID_KEYSTORE_PATH=/run/keystore.p12 -e ANDROID_KEY_ALIAS="$APP")
+  else
+    echo "No keystore at $KEYSTORE: debug builds use a throwaway key, release builds are unsigned." >&2
   fi
+  printf '%s\n' "$password" | "${run[@]}" android-build sh -c \
+    'read -r p; if [ -n "$p" ]; then export ANDROID_KEYSTORE_PASSWORD="$p"; fi; unset p; exec ./gradlew --no-daemon "$@"' sh "$@"
 }
 
-tools_exec() {
-  tools_up
-  docker compose exec tools "$@"
+# Serial of the connected phone. Picked explicitly so a command still works
+# when adb briefly lists the phone under more than one transport (mDNS).
+device_serial() {
+  adb devices | awk -F'\t' '$2 == "device" { print $1; exit }'
+}
+
+# Run adb against the connected phone.
+dadb() {
+  local serial
+  serial="$(device_serial)"
+  if [ -z "$serial" ]; then
+    echo "No phone connected. Enable Wireless debugging, then:" >&2
+    echo "  ./freedrift connect <host:port>   (host:port is shown on the phone)" >&2
+    exit 1
+  fi
+  adb -s "$serial" "$@"
 }
 
 case "${1:-help}" in
   build)
-    docker compose run --rm build
+    gradlew assembleDebug
     ;;
   release)
-    # Minified + resource-shrunk release APK, signed with the shared debug key.
-    # Output: $RELEASE_APK_PATH. Use for sharing; otherwise `build` is faster.
-    docker compose run --rm build gradle --no-daemon assembleRelease
+    # Minified release APK. Output: $RELEASE_APK_PATH.
+    gradlew assembleRelease
     ls -lh "$RELEASE_APK_PATH"
     ;;
   release-install)
-    tools_exec adb install -r "$RELEASE_APK_PATH"
+    dadb install -r "$RELEASE_APK_PATH"
     ;;
   release-run)
-    docker compose run --rm build gradle --no-daemon assembleRelease
-    tools_exec adb install -r "$RELEASE_APK_PATH"
-    tools_exec adb shell am start -n "$PKG/.MainActivity"
+    gradlew assembleRelease
+    dadb install -r "$RELEASE_APK_PATH"
+    dadb shell am start -n "$PKG/.MainActivity"
     ;;
   pair)
     # usage: ./freedrift pair <host:port> [code]
@@ -42,7 +72,7 @@ case "${1:-help}" in
       echo "usage: ./freedrift pair <host:port> [code]"
       exit 1
     fi
-    tools_exec adb pair "$2" ${3:+"$3"}
+    adb pair "$2" ${3:+"$3"}
     ;;
   connect)
     # usage: ./freedrift connect <host:port>
@@ -50,28 +80,28 @@ case "${1:-help}" in
       echo "usage: ./freedrift connect <host:port>"
       exit 1
     fi
-    tools_exec adb connect "$2"
+    adb connect "$2"
     ;;
   devices)
-    tools_exec adb devices
+    adb devices
     ;;
   install)
-    tools_exec adb install -r "$APK_PATH"
+    dadb install -r "$APK_PATH"
     ;;
   uninstall)
-    tools_exec adb uninstall "$PKG" || true
+    dadb uninstall "$PKG" || true
     ;;
   start)
-    tools_exec adb shell am start -n "$PKG/.MainActivity"
+    dadb shell am start -n "$PKG/.MainActivity"
     ;;
   run)
-    docker compose run --rm build
-    tools_exec adb install -r "$APK_PATH"
-    tools_exec adb shell am start -n "$PKG/.MainActivity"
+    gradlew assembleDebug
+    dadb install -r "$APK_PATH"
+    dadb shell am start -n "$PKG/.MainActivity"
     ;;
   logcat)
     # Show our own logs, Media3 session/notification, foreground service errors, crashes.
-    tools_exec adb logcat -v color \
+    dadb logcat -v color \
       FreeDrift:V \
       MediaSession:V MediaSessionService:V MediaNotification:V MediaStyleNotificationHelper:V \
       DefaultMediaNotificationProvider:V MediaController:V \
@@ -81,25 +111,22 @@ case "${1:-help}" in
       "*:S"
     ;;
   logcat-all)
-    tools_exec adb logcat -v color
+    dadb logcat -v color
     ;;
   logcat-pid)
     # All logs from the freedrift app process only.
-    pid=$(docker compose exec -T tools adb shell pidof "$PKG" | tr -d '\r\n')
+    pid="$(dadb shell pidof "$PKG" | tr -d '\r\n')"
     if [ -z "$pid" ]; then
       echo "App not running. Launch it first (./freedrift start)."
       exit 1
     fi
-    tools_exec adb logcat -v color --pid "$pid"
+    dadb logcat -v color --pid "$pid"
     ;;
   shell)
-    tools_exec bash
-    ;;
-  down)
-    docker compose down
+    docker run --rm -it --pull never -v "$PWD:/workspace" -v android-gradle:/root/.gradle android-build bash
     ;;
   clean)
-    docker compose run --rm build gradle --no-daemon clean
+    gradlew clean
     ;;
   clean-assets)
     # Re-wrap every audio file in assets/sounds/ to strip cover art / video
@@ -162,11 +189,12 @@ case "${1:-help}" in
     echo "wrote $out_dir/${base}.ogg"
     ;;
   *)
-    cat <<EOF
+    cat <<USAGE
 freedrift dev workflow
 
+The build runs in Docker. Device commands use the host's adb.
+
 Setup (once):
-  ./freedrift build                 build the Docker image and APK
   ./freedrift pair HOST:PORT [CODE] pair with your phone (Wireless Debugging)
   ./freedrift connect HOST:PORT     connect to paired phone
 
@@ -188,10 +216,9 @@ Audio conversion:
 
   ./freedrift logcat                stream filtered logs
   ./freedrift devices               list connected devices
-  ./freedrift shell                 bash shell inside the tools container
+  ./freedrift shell                 bash shell inside the build image
   ./freedrift uninstall             uninstall from device
   ./freedrift clean                 gradle clean
-  ./freedrift down                  stop tools container
-EOF
+USAGE
     ;;
 esac

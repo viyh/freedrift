@@ -10,11 +10,10 @@ log.txt
 core
 core.*
 
-# Keystore files: ignore all except the persisted debug keystore used by the
-# Docker build so signing stays stable across rebuilds.
+# Signing keys live outside the repo.
 *.keystore
 *.jks
-!debug.keystore
+*.p12
 
 
 # ---- Android ----
