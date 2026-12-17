@@ -137,10 +137,6 @@ object AppSettings {
         prefs(c).edit().putString(KEY_LAST_SESSION, "$prefix:${ref.targetId}").apply()
     }
 
-    fun clearLastSession(c: Context) {
-        prefs(c).edit().remove(KEY_LAST_SESSION).apply()
-    }
-
     /** Name of the tab the app was last showing, so the next launch opens on it. */
     fun lastTab(c: Context): String? = prefs(c).getString(KEY_LAST_TAB, null)
 
