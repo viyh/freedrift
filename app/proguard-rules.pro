@@ -19,3 +19,9 @@
 
 # Reorderable library
 -keep class sh.calvin.reorderable.** { *; }
+
+# Release builds drop debug and verbose logging.
+-assumenosideeffects class android.util.Log {
+    public static int d(...);
+    public static int v(...);
+}

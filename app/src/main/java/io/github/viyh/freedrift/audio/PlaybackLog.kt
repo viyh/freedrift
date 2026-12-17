@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.app.ApplicationExitInfo
 import android.content.Context
 import android.util.Log
+import io.github.viyh.freedrift.BuildConfig
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -28,7 +29,8 @@ object PlaybackLog {
 
     @Synchronized
     fun add(context: Context, message: String, at: Long = System.currentTimeMillis()) {
-        Log.i(TAG, message)
+        // Debug builds also copy entries to logcat; release builds keep them on the phone only.
+        if (BuildConfig.DEBUG) Log.i(TAG, message)
         runCatching {
             val file = file(context)
             file.appendText("$at\t${message.replace('\n', ' ')}\n")

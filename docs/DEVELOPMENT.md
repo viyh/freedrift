@@ -60,6 +60,8 @@ Variants of `logcat`:
 | `logcat-all` | Everything. Noisy — keep a prompt open in a second terminal |
 | `logcat-pid` | Everything from the app process only |
 
+Release builds keep playback log entries on the phone and drop debug lines, so logcat shows only warnings and errors from the `FreeDrift` tag. Use a debug build (`./freedrift run`) to see everything.
+
 ## Adding sounds
 
 Drop audio files into `app/src/main/assets/sounds/`. Supported formats: `.ogg`, `.opus`, `.flac`, `.mp3`, `.wav`. The app auto-discovers them on launch. File names get prettified into display names (underscores → spaces, parens capitalised, digits separated from letters).
