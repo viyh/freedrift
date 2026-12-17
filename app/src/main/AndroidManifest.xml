@@ -24,6 +24,7 @@
              unsaved editor changes and re-run the launch-time auto-resume. -->
         <activity
             android:name=".MainActivity"
+            android:launchMode="singleTop"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|fontScale|uiMode|keyboard|keyboardHidden|navigation|locale|layoutDirection"
             android:exported="true"
             android:theme="@style/Theme.FreeDrift">
