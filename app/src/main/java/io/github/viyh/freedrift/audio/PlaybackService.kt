@@ -91,14 +91,15 @@ class PlaybackService : LifecycleService() {
 
     /**
      * Whether playback is meant to be running: set by every play/resume path, cleared by
-     * every pause and stop. Unlike state.isPlaying it doesn't drop out while a player
-     * buffers or an intermittent sound sits in its silent gap.
+     * every pause and stop. It doesn't drop out while a player buffers or an intermittent
+     * sound sits in its silent gap. state.isPlaying mirrors it.
      */
     private var wantsPlayback = false
         set(v) {
             field = v
             wantsPlaybackFlow.value = v
             holdWakeLock(v)
+            _state.update { it.copy(isPlaying = v) }
         }
 
     // Audible playback keeps the CPU awake by itself, but an intermittent sound's silent gap
@@ -130,9 +131,10 @@ class PlaybackService : LifecycleService() {
                     ducked = false
                     applyVolumeScaling()
                 }
+                // Only the user resumes after a permanent loss.
+                pausedByFocus = false
                 if (wantsPlayback) {
                     log("Paused: another app took over audio")
-                    pausedByFocus = true
                     pauseCurrentImmediate(reason = "another app is playing")
                 }
             }
@@ -163,7 +165,7 @@ class PlaybackService : LifecycleService() {
                 }
                 if (pausedByFocus && hasSession()) {
                     pausedByFocus = false
-                    if (resumeCurrentWithFade()) log("Resumed: audio interruption ended")
+                    autoResume("audio interruption ended")
                 }
             }
         }
@@ -173,7 +175,11 @@ class PlaybackService : LifecycleService() {
     val state: StateFlow<PlaybackState> = _state.asStateFlow()
 
     private val fades = mutableMapOf<ExoPlayer, Job>()
+    /** Sound players fading out after a transition, each stopped once its fade ends. */
+    private val retiring = mutableMapOf<ExoPlayer, Job>()
     private var timerJob: Job? = null
+    /** True while the sleep timer is fading playback out. */
+    private var timerFading = false
     private var playlistJob: Job? = null
 
     /** Logical (pre-scaling) volume each player "wants" to be at. Actual player.volume = logical * appVolume * (duckFactor). */
@@ -244,10 +250,7 @@ class PlaybackService : LifecycleService() {
             volume = 0f
             addListener(object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    if (this@apply === activePlayer()) {
-                        _state.update { it.copy(isPlaying = isPlaying) }
-                        refreshNotification()
-                    }
+                    if (this@apply === activePlayer()) refreshNotification()
                 }
                 override fun onPlaybackStateChanged(s: Int) {
                     val settings = soundSettingsForPlayer[this@apply]?.second ?: return
@@ -266,6 +269,8 @@ class PlaybackService : LifecycleService() {
     private fun wrap(p: ExoPlayer): ForwardingPlayer = object : ForwardingPlayer(p) {
         override fun play() = resumeFromController()
         override fun pause() = pauseFromController()
+        // A controller's stop (a car switching sources, say) pauses, so playback can resume.
+        override fun stop() = pauseFromController()
         // Looping ambient audio has no meaningful "track progress" — hide the bar
         // on the lockscreen / notification.
         override fun getDuration(): Long = C.TIME_UNSET
@@ -302,6 +307,8 @@ class PlaybackService : LifecycleService() {
         abandonAudioFocus()
         fades.values.forEach { it.cancel() }
         fades.clear()
+        retiring.values.forEach { it.cancel() }
+        retiring.clear()
         intermittentJobs.values.forEach { it.cancel() }
         intermittentJobs.clear()
         soundSettingsForPlayer.clear()
@@ -330,18 +337,24 @@ class PlaybackService : LifecycleService() {
     }
 
     fun playPlaylist(playlist: Playlist) {
-        if (playlist.entries.isEmpty()) return
+        // Start at the first entry that still exists; with none, leave playback as it is.
+        val first = playlist.entries.indexOfFirst(::canPlay)
+        if (first < 0) {
+            if (playlist.entries.isNotEmpty()) log("Can't play playlist ${playlist.name}: its sounds and scenes are gone")
+            return
+        }
         stopPlaylistScheduling()
         teardownScene()
-        _state.update { it.copy(playlistSession = PlaylistSession(playlist, 0), sceneSession = null) }
+        stopSoundPlayers()
+        _state.update { it.copy(playlistSession = PlaylistSession(playlist, first), sceneSession = null) }
 
-        startPlaylistEntry(playlist.entries[0], fadeIn = true)
+        startPlaylistEntry(playlist.entries[first], fadeIn = true)
         markPlaying()
         rememberLastSession(LastSessionRef(LastSessionRef.Kind.PLAYLIST, playlist.id))
         log("Playing playlist: ${playlist.name}")
 
         playlistJob = lifecycleScope.launch {
-            var idx = 0
+            var idx = first
             while (isActive) {
                 val entry = playlist.entries[idx]
                 val entryMs = entry.durationMinutes.coerceAtLeast(1) * 60_000L
@@ -364,6 +377,11 @@ class PlaybackService : LifecycleService() {
             }
         }
     }
+
+    /** Whether [entry]'s scene still exists, or its sound id is in a known format. */
+    private fun canPlay(entry: PlaylistEntry): Boolean =
+        if (entry.isScene) SceneRepository.load(this).any { it.id == entry.sceneId }
+        else resolveSoundSource(this, entry.soundId) != null
 
     /** Start an entry immediately (no prior state assumed beyond playlistSession already set). */
     private fun startPlaylistEntry(entry: PlaylistEntry, fadeIn: Boolean) {
@@ -407,14 +425,7 @@ class PlaybackService : LifecycleService() {
             fadeOutAndRelease(outgoing, crossMs)
         } else {
             val outgoing = activePlayer()
-            fade(outgoing, logicalVolumes[outgoing] ?: 0f, 0f, crossMs)
-            lifecycleScope.launch {
-                delay(crossMs.inWholeMilliseconds)
-                outgoing.playWhenReady = false
-                outgoing.clearMediaItems()
-                intermittentJobs.remove(outgoing)?.cancel()
-                soundSettingsForPlayer.remove(outgoing)
-            }
+            retireAfter(outgoing, fade(outgoing, logicalVolumes[outgoing] ?: 0f, 0f, crossMs))
         }
 
         // 2) Set up incoming.
@@ -427,6 +438,7 @@ class PlaybackService : LifecycleService() {
             // Swap to the idle sound player and fade it in.
             activeIsA = !activeIsA
             val p = activePlayer()
+            retiring.remove(p)?.cancel()
             p.setMediaItem(buildMediaItem(nextSource!!))
             p.prepare()
             applySoundSettings(p, nextSource.id)
@@ -464,7 +476,6 @@ class PlaybackService : LifecycleService() {
         _state.update {
             it.copy(
                 current = resolved.getOrNull(primary)?.second,
-                isPlaying = true,
                 sceneSession = SceneSession(
                     scene = playable,
                     currentVolumes = playable.layers.map { l -> l.defaultVolume.coerceIn(0f, 1f) },
@@ -490,7 +501,7 @@ class PlaybackService : LifecycleService() {
         val oldLayers = session.scene.layers
         val oldPlayers = scenePlayers.toList()
         val match = matchLayers(oldLayers, scene.layers)
-        val playing = _state.value.isPlaying
+        val playing = wantsPlayback
 
         val kept = match.filterNotNull().toSet()
         val dropped = oldPlayers.filterIndexed { i, _ -> i !in kept }
@@ -618,12 +629,15 @@ class PlaybackService : LifecycleService() {
         val maxDelayMs = (settings.minGapSec.toLong() * 2L * 1000L).coerceAtLeast(1L)
         val delayMs = Random.nextLong(0, maxDelayMs + 1)
         intermittentJobs[p] = lifecycleScope.launch {
-            delay(delayMs)
-            // Player may have been torn down while we waited.
-            if (soundSettingsForPlayer[p] == null) return@launch
-            // Respect user pause during the wait — resumeCurrentWithFade will restart
-            // all scene players when they resume, including this one.
-            if (!_state.value.isPlaying) return@launch
+            // With no wait this runs at once, before the play path marks playback started.
+            if (delayMs > 0) {
+                delay(delayMs)
+                // Player may have been torn down while we waited.
+                if (soundSettingsForPlayer[p] == null) return@launch
+                // Respect a pause during the wait: resumeCurrentWithFade restarts every
+                // scene player, this one included.
+                if (!wantsPlayback) return@launch
+            }
             p.seekTo(0)
             p.playWhenReady = true
             // The level now, not when the wait began: a slider or an edit may have moved it.
@@ -634,12 +648,7 @@ class PlaybackService : LifecycleService() {
     fun playScene(scene: Scene) {
         if (scene.layers.isEmpty()) return
         stopPlaylistScheduling()
-        // Stop single/playlist players.
-        listOf(playerA, playerB).forEach { p ->
-            fades[p]?.cancel()
-            p.playWhenReady = false
-            p.clearMediaItems()
-        }
+        stopSoundPlayers()
         teardownScene()
         _state.update { it.copy(playlistSession = null) }
         startScenePool(scene, fadeDuration = fadeInDuration)
@@ -690,6 +699,31 @@ class PlaybackService : LifecycleService() {
         )
         SceneRepository.upsert(this, updated)
         _state.update { it.copy(sceneSession = session.copy(scene = live)) }
+    }
+
+    /** Silences and empties both sound players, dropping any pending work on them. */
+    private fun stopSoundPlayers() {
+        listOf(playerA, playerB).forEach { p ->
+            retiring.remove(p)?.cancel()
+            fades.remove(p)?.cancel()
+            intermittentJobs.remove(p)?.cancel()
+            soundSettingsForPlayer.remove(p)
+            p.playWhenReady = false
+            p.clearMediaItems()
+        }
+    }
+
+    /** Stops sound player [p] once [fadeOut] ends, unless a new play claims it first. */
+    private fun retireAfter(p: ExoPlayer, fadeOut: Job) {
+        retiring.remove(p)?.cancel()
+        retiring[p] = lifecycleScope.launch {
+            fadeOut.join()
+            retiring.remove(p)
+            p.playWhenReady = false
+            p.clearMediaItems()
+            intermittentJobs.remove(p)?.cancel()
+            soundSettingsForPlayer.remove(p)
+        }
     }
 
     private fun teardownScene() {
@@ -813,7 +847,7 @@ class PlaybackService : LifecycleService() {
             }
             if (pausedByFocus && hasSession()) {
                 pausedByFocus = false
-                if (resumeCurrentWithFade()) log("Resumed: other audio ended")
+                autoResume("other audio ended")
             }
         }
     }
@@ -885,11 +919,23 @@ class PlaybackService : LifecycleService() {
         }
     }
 
-    /** Re-read settings for every currently-playing sound. Called after the UI changes a toggle. */
+    /**
+     * Re-reads settings for every loaded sound after the UI changes them. A sound whose
+     * settings changed is re-armed for its new mode, so a pending play or gap isn't lost.
+     */
     fun refreshSoundSettings() {
-        soundSettingsForPlayer.keys.toList().forEach { p ->
-            val soundId = soundSettingsForPlayer[p]?.first ?: return@forEach
+        soundSettingsForPlayer.toList().forEach { (p, loaded) ->
+            val (soundId, old) = loaded
+            val new = SoundSettingsRepository.get(this, soundId)
+            if (new == old) return@forEach
+            // A scene layer meant to be playing that hasn't started waits for its first play.
+            val awaitingFirstPlay = wantsPlayback && !p.playWhenReady && p in scenePlayers
             applySoundSettings(p, soundId)
+            when {
+                awaitingFirstPlay -> startLayer(p, fadeInDuration)
+                new.mode == SoundSettings.Mode.INTERMITTENT && p.playbackState == Player.STATE_ENDED ->
+                    scheduleIntermittentRestart(p, new)
+            }
         }
     }
 
@@ -920,14 +966,10 @@ class PlaybackService : LifecycleService() {
         intermittentJobs.clear()
         timerJob?.cancel()
         timerJob = null
+        timerFading = false
         stopPlaylistScheduling()
         teardownScene()
-        playerA.playWhenReady = false
-        playerB.playWhenReady = false
-        playerA.clearMediaItems()
-        playerB.clearMediaItems()
-        soundSettingsForPlayer.remove(playerA)
-        soundSettingsForPlayer.remove(playerB)
+        stopSoundPlayers()
         abandonAudioFocus()
         // Preserve lastSession so it resurfaces on next launch.
         _state.update {
@@ -970,26 +1012,22 @@ class PlaybackService : LifecycleService() {
 
     /** [reason] is shown in the player when something other than the user paused playback. */
     private fun pauseCurrentImmediate(reason: String? = null) {
+        _state.update { it.copy(pausedReason = reason) }
         wantsPlayback = false
         // Also silence a scene still fading out from a playlist transition.
         fadingOutPlayers.forEach { p ->
             fades[p]?.cancel()
             p.playWhenReady = false
         }
-        val session = _state.value.sceneSession
-        if (session != null && scenePlayers.isNotEmpty()) {
-            _state.update { it.copy(isPlaying = false, pausedReason = reason) }
-            refreshNotification()
-            scenePlayers.forEach { p ->
-                if (p.playWhenReady) {
-                    fades[p]?.cancel()
-                    p.playWhenReady = false
-                }
+        scenePlayers.forEach { p ->
+            if (p.playWhenReady) {
+                fades[p]?.cancel()
+                p.playWhenReady = false
             }
-        } else {
-            _state.update { it.copy(pausedReason = reason) }
-            pauseActiveImmediate()
         }
+        // Covers a sound still fading out after a playlist moved on to a scene.
+        pauseActiveImmediate()
+        refreshNotification()
     }
 
     private fun pauseActiveImmediate() {
@@ -1006,7 +1044,7 @@ class PlaybackService : LifecycleService() {
         // Guard against a spurious play-button tap while already playing (e.g. if the
         // lockscreen button briefly showed the wrong state). Otherwise resume resets
         // every layer's volume to 0 and fades up — an audible "restart".
-        if (_state.value.isPlaying) return false
+        if (wantsPlayback) return false
         val session = _state.value.sceneSession
         if (session != null && scenePlayers.isNotEmpty()) {
             scenePlayers.forEachIndexed { i, p ->
@@ -1016,8 +1054,6 @@ class PlaybackService : LifecycleService() {
                 p.playWhenReady = true
                 fade(p, 0f, target, fadeInDuration)
             }
-            _state.update { it.copy(isPlaying = true) }
-            refreshNotification()
         } else {
             val p = activePlayer()
             if (p.currentMediaItem == null) return false
@@ -1042,7 +1078,7 @@ class PlaybackService : LifecycleService() {
 
 
     fun setSleepTimer(duration: Duration) {
-        timerJob?.cancel()
+        cancelTimerJob()
         if (duration <= Duration.ZERO) {
             _state.update { it.copy(timerEndsAt = null, timerTotalMs = null) }
             return
@@ -1058,6 +1094,7 @@ class PlaybackService : LifecycleService() {
                 delay(1_000)
             }
             // Fade out every currently-audible player (single/playlist/scene).
+            timerFading = true
             val allPlayers = listOf(playerA, playerB) + scenePlayers
             val jobs = allPlayers.map { p ->
                 launch {
@@ -1067,9 +1104,10 @@ class PlaybackService : LifecycleService() {
                 }
             }
             jobs.forEach { it.join() }
-            stopPlaylistScheduling()
+            timerFading = false
             // Settle into an ordinary paused state, so scene state and the play button
-            // agree and nothing (focus, headphones) brings playback back.
+            // agree and nothing (focus, headphones) brings playback back. A playlist only
+            // counts playing time, so it picks up where it was on the next play.
             val wasPlaying = wantsPlayback
             pausedByFocus = false
             cancelReconnectWait()
@@ -1096,9 +1134,40 @@ class PlaybackService : LifecycleService() {
 
     fun cancelTimer() {
         if (timerJob?.isActive == true) log("Sleep timer cancelled")
+        cancelTimerJob()
+        _state.update { it.copy(timerEndsAt = null, timerTotalMs = null) }
+    }
+
+    /** Cancels the sleep timer; a fade-out already under way is undone. */
+    private fun cancelTimerJob() {
         timerJob?.cancel()
         timerJob = null
-        _state.update { it.copy(timerEndsAt = null, timerTotalMs = null) }
+        if (timerFading) {
+            timerFading = false
+            if (wantsPlayback) restoreLevels()
+        }
+    }
+
+    /** Fades every current player back up to its level. */
+    private fun restoreLevels() {
+        if (_state.value.sceneSession != null) {
+            scenePlayers.forEach { p -> fade(p, logicalVolumes[p] ?: 0f, sceneLevel(p), fadeInDuration) }
+        } else {
+            val p = activePlayer()
+            if (p.currentMediaItem != null) fade(p, logicalVolumes[p] ?: 0f, 1f, fadeInDuration)
+        }
+    }
+
+    /**
+     * Resumes on the system's cue: focus back, other audio ended, or headphones back.
+     * Android only lets a foreground service start audio from the background.
+     */
+    private fun autoResume(cue: String) {
+        if (!isForeground) {
+            log("Not resuming ($cue): the playback service isn't in the foreground")
+            return
+        }
+        if (resumeCurrentWithFade()) log("Resumed: $cue")
     }
 
     // --- Playback internals ---
@@ -1106,10 +1175,14 @@ class PlaybackService : LifecycleService() {
     private fun playOnActive(source: SoundSource, fadeIn: Boolean) {
         val p = activePlayer()
         val idle = idlePlayer()
+        retiring.remove(p)?.cancel()
+        retiring.remove(idle)?.cancel()
         // Stop the idle player if it was still playing from a prior crossfade that got canceled.
         idle.playWhenReady = false
         idle.clearMediaItems()
         fades[idle]?.cancel()
+        intermittentJobs.remove(idle)?.cancel()
+        soundSettingsForPlayer.remove(idle)
 
         if (p.currentMediaItem?.mediaId != source.id) {
             p.setMediaItem(buildMediaItem(source))
@@ -1132,6 +1205,7 @@ class PlaybackService : LifecycleService() {
         val outgoing = activePlayer()
         val incoming = idlePlayer()
 
+        retiring.remove(incoming)?.cancel()
         incoming.setMediaItem(buildMediaItem(nextSource))
         incoming.prepare()
         applySoundSettings(incoming, nextSource.id)
@@ -1150,17 +1224,9 @@ class PlaybackService : LifecycleService() {
         }
         refreshNotification()
 
-        fade(outgoing, logicalVolumes[outgoing] ?: 0f, 0f, crossfadeDuration)
+        val fadeOut = fade(outgoing, logicalVolumes[outgoing] ?: 0f, 0f, crossfadeDuration)
         fade(incoming, 0f, 1f, crossfadeDuration)
-
-        // After crossfade, stop the outgoing player cleanly.
-        lifecycleScope.launch {
-            fades[outgoing]?.join()
-            outgoing.playWhenReady = false
-            outgoing.clearMediaItems()
-            intermittentJobs.remove(outgoing)?.cancel()
-            soundSettingsForPlayer.remove(outgoing)
-        }
+        retireAfter(outgoing, fadeOut)
     }
 
     private fun stopPlaylistScheduling() {
@@ -1383,7 +1449,7 @@ class PlaybackService : LifecycleService() {
                     if (reconnectWait !== wait || !outputs.isConnected(device)) return@launch
                     if (outputs.mediaRoutedToHeadphones()) {
                         reconnectJob = null
-                        if (resumeCurrentWithFade()) log("Resumed: ${device.label} reconnected")
+                        autoResume("${device.label} reconnected")
                         return@launch
                     }
                 }
@@ -1502,6 +1568,7 @@ class PlaybackService : LifecycleService() {
 
 data class PlaybackState(
     val current: SoundSource? = null,
+    /** Playback is meant to be running; stays true while buffering or in an intermittent gap. */
     val isPlaying: Boolean = false,
     val timerEndsAt: Long? = null,
     val timerTotalMs: Long? = null,
