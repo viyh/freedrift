@@ -46,58 +46,11 @@ fun resolveSoundSource(context: Context, soundId: String): SoundSource? {
 }
 
 object PlaylistRepository {
-    private const val PREFS = "playlists"
-    private const val KEY = "data"
+    private val records = JsonRecords("playlists", ::parse, ::encode)
 
-    fun load(context: Context): List<Playlist> {
-        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(KEY, null) ?: return emptyList()
-        return try {
-            val arr = JSONArray(raw)
-            List(arr.length()) { i ->
-                val o = arr.getJSONObject(i)
-                val entriesArr = o.getJSONArray("entries")
-                Playlist(
-                    id = o.getString("id"),
-                    name = o.getString("name"),
-                    entries = List(entriesArr.length()) { j ->
-                        val e = entriesArr.getJSONObject(j)
-                        PlaylistEntry(
-                            soundId = e.getString("soundId"),
-                            displayName = e.getString("displayName"),
-                            durationMinutes = e.getInt("durationMinutes"),
-                        )
-                    }
-                )
-            }
-        } catch (e: Exception) {
-            emptyList()
-        }
-    }
+    fun load(context: Context): List<Playlist> = records.load(context)
 
-    fun save(context: Context, playlists: List<Playlist>) {
-        val arr = JSONArray()
-        playlists.forEach { p ->
-            val o = JSONObject()
-                .put("id", p.id)
-                .put("name", p.name)
-            val entriesArr = JSONArray()
-            p.entries.forEach { e ->
-                entriesArr.put(
-                    JSONObject()
-                        .put("soundId", e.soundId)
-                        .put("displayName", e.displayName)
-                        .put("durationMinutes", e.durationMinutes)
-                )
-            }
-            o.put("entries", entriesArr)
-            arr.put(o)
-        }
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY, arr.toString())
-            .apply()
-    }
+    fun save(context: Context, playlists: List<Playlist>) = records.save(context, playlists)
 
     fun upsert(context: Context, playlist: Playlist) {
         val list = load(context).toMutableList()
@@ -108,5 +61,37 @@ object PlaylistRepository {
 
     fun delete(context: Context, id: String) {
         save(context, load(context).filter { it.id != id })
+    }
+
+    private fun parse(o: JSONObject): Playlist {
+        val entriesArr = o.getJSONArray("entries")
+        return Playlist(
+            id = o.getString("id"),
+            name = o.getString("name"),
+            entries = List(entriesArr.length()) { j ->
+                val e = entriesArr.getJSONObject(j)
+                PlaylistEntry(
+                    soundId = e.getString("soundId"),
+                    displayName = e.getString("displayName"),
+                    durationMinutes = e.getInt("durationMinutes"),
+                )
+            }
+        )
+    }
+
+    private fun encode(p: Playlist): JSONObject {
+        val entriesArr = JSONArray()
+        p.entries.forEach { e ->
+            entriesArr.put(
+                JSONObject()
+                    .put("soundId", e.soundId)
+                    .put("displayName", e.displayName)
+                    .put("durationMinutes", e.durationMinutes)
+            )
+        }
+        return JSONObject()
+            .put("id", p.id)
+            .put("name", p.name)
+            .put("entries", entriesArr)
     }
 }
