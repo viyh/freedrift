@@ -105,4 +105,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 
     implementation("sh.calvin.reorderable:reorderable:3.1.0")
+
+    testImplementation("junit:junit:4.13.2")
+    // JVM tests need a real org.json; the one in android.jar is a stub there.
+    testImplementation("org.json:json:20261213")
 }

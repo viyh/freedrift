@@ -52,6 +52,9 @@ case "${1:-help}" in
   build)
     gradlew assembleDebug
     ;;
+  test)
+    gradlew testDebugUnitTest
+    ;;
   release)
     # Minified release APK. Output: $RELEASE_APK_PATH.
     gradlew assembleRelease
@@ -203,6 +206,7 @@ Daily:
   ./freedrift release-run           build + install + launch (release)
   ./freedrift build                 build debug APK only
   ./freedrift release               build release APK only
+  ./freedrift test                  run JVM unit tests
   ./freedrift install               install last-built debug APK
   ./freedrift release-install       install last-built release APK
   ./freedrift start                 launch app on device

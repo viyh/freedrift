@@ -19,6 +19,7 @@ Every workflow goes through `./freedrift`. Run it with no arguments to see the f
 |---|---|
 | `./freedrift build` | Debug APK → `app/build/outputs/apk/debug/app-debug.apk` |
 | `./freedrift release` | Release APK (R8-minified, signed with the app's key) → `app/build/outputs/apk/release/app-release.apk` |
+| `./freedrift test` | JVM unit tests in `app/src/test` |
 | `./freedrift install` / `release-install` | `adb install -r` the corresponding APK |
 | `./freedrift run` / `release-run` | build + install + launch in one shot |
 | `./freedrift start` | Launch the already-installed app |
@@ -117,6 +118,7 @@ app/
                                       audio focus, scene layer mixing
         Scene.kt                    Scene data + repository
         Playlist.kt                 Playlist data + repository
+        JsonRecords.kt              JSON record list behind both repositories
         SoundSource.kt              Bundled + user-file sources
         SoundSettings.kt            Per-sound Continuous/Intermittent config
         SoundDefaults.kt            Asset-shipped sound_defaults.json loader
@@ -134,6 +136,7 @@ app/
         About.kt                    About card + sound credits dialog
         theme/Theme.kt              Pure-black Material 3 theme
     res/                            icons, strings, themes
+  src/test/                         JVM unit tests (storage and settings parsing)
 docs/
   DEVELOPMENT.md                    this file
   SCREENSHOTS.md                    annotated screenshot tour
