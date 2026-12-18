@@ -60,4 +60,6 @@ The build runs in Docker, in the `android-build` image (built from the android-b
 
 Output APKs land in `app/build/outputs/apk/{debug,release}/`.
 
+Without the `android-build` image, use your own Android build environment appropriate to your platform and OS.
+
 More detail — pairing a phone, tailing logs, adding your own sounds, changing the package name, and the project layout — is in [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
