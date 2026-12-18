@@ -35,7 +35,7 @@ android {
         applicationId = "io.github.viyh.freedrift"
         minSdk = 36
         targetSdk = 36
-        versionCode = 1
+        versionCode = 2
         versionName = "0.2.0"
         buildConfigField("String", "GIT_REVISION", "\"${gitRevision()}\"")
     }
