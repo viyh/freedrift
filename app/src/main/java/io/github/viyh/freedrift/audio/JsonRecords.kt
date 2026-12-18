@@ -12,30 +12,38 @@ import org.json.JSONObject
  */
 internal class JsonRecords<T>(
     private val prefsName: String,
-    private val parse: (JSONObject) -> T,
-    private val encode: (T) -> JSONObject,
+    private val fromJson: (JSONObject) -> T,
+    private val toJson: (T) -> JSONObject,
 ) {
-    fun load(context: Context): List<T> =
-        storedArray(context)?.objects().orEmpty().mapNotNull { parseOrNull(it) }
+    fun load(context: Context): List<T> = decode(prefs(context).getString(KEY, null))
 
     fun save(context: Context, records: List<T>) {
         val prefs = prefs(context)
         val raw = prefs.getString(KEY, null)
-        val stored = raw?.let { runCatching { JSONArray(it) }.getOrNull() }
-        val out = JSONArray()
-        records.forEach { out.put(encode(it)) }
-        stored?.objects().orEmpty().filter { parseOrNull(it) == null }.forEach { out.put(it) }
         val edit = prefs.edit()
-        if (raw != null && stored == null && !prefs.contains(KEY_UNREADABLE)) {
+        if (raw != null && arrayOrNull(raw) == null && !prefs.contains(KEY_UNREADABLE)) {
             edit.putString(KEY_UNREADABLE, raw)
         }
-        edit.putString(KEY, out.toString()).apply()
+        edit.putString(KEY, encode(records, raw)).apply()
     }
 
-    private fun parseOrNull(o: JSONObject): T? = runCatching { parse(o) }.getOrNull()
+    /** The records in [raw] that parse. */
+    fun decode(raw: String?): List<T> =
+        raw?.let(::arrayOrNull)?.objects().orEmpty().mapNotNull(::parseOrNull)
 
-    private fun storedArray(context: Context): JSONArray? =
-        prefs(context).getString(KEY, null)?.let { runCatching { JSONArray(it) }.getOrNull() }
+    /** [records] as a JSON array, followed by the records in [stored] that don't parse. */
+    fun encode(records: List<T>, stored: String?): String {
+        val out = JSONArray()
+        records.forEach { out.put(toJson(it)) }
+        stored?.let(::arrayOrNull)?.objects().orEmpty()
+            .filter { parseOrNull(it) == null }
+            .forEach { out.put(it) }
+        return out.toString()
+    }
+
+    private fun parseOrNull(o: JSONObject): T? = runCatching { fromJson(o) }.getOrNull()
+
+    private fun arrayOrNull(raw: String): JSONArray? = runCatching { JSONArray(raw) }.getOrNull()
 
     private fun prefs(context: Context) = context.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
 

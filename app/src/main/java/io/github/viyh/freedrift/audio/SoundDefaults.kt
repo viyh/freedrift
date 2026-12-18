@@ -42,7 +42,11 @@ object SoundDefaults {
         for (pattern in keys) {
             if (pattern.startsWith("_")) continue // comment key
             val entry = obj.optJSONObject(pattern) ?: continue
-            val settings = parseSettings(entry) ?: continue
+            val settings = parseSettings(entry)
+            if (settings == null) {
+                Log.w(TAG, "unknown mode in sound_defaults.json entry '$pattern'; skipping")
+                continue
+            }
             val matcher = buildMatcher(pattern)
 
             library.filter { matcher(SoundLibrary.compareKey(it.displayName)) }
@@ -56,7 +60,7 @@ object SoundDefaults {
         }
     }
 
-    private fun buildMatcher(pattern: String): (String) -> Boolean {
+    internal fun buildMatcher(pattern: String): (String) -> Boolean {
         if (pattern.endsWith("*")) {
             val prefix = pattern.dropLast(1)
             return { key -> key.startsWith(prefix) }
@@ -64,15 +68,12 @@ object SoundDefaults {
         return { key -> key == pattern }
     }
 
-    private fun parseSettings(entry: JSONObject): SoundSettings? {
-        val modeStr = entry.optString("mode", "continuous").lowercase()
-        val mode = when (modeStr) {
+    /** The settings in one sound_defaults.json entry, or null for an unknown mode. */
+    internal fun parseSettings(entry: JSONObject): SoundSettings? {
+        val mode = when (entry.optString("mode", "continuous").lowercase()) {
             "continuous" -> SoundSettings.Mode.CONTINUOUS
             "intermittent" -> SoundSettings.Mode.INTERMITTENT
-            else -> {
-                Log.w(TAG, "unknown mode '$modeStr' in sound_defaults.json entry; skipping")
-                return null
-            }
+            else -> return null
         }
         val minGap = entry.optInt("minGapSec", 60)
             .coerceIn(SoundSettings.MIN_GAP_MIN_SEC, SoundSettings.MIN_GAP_MAX_SEC)

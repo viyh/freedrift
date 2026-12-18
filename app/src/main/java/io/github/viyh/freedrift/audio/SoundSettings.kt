@@ -26,9 +26,25 @@ object SoundSettingsRepository {
     private const val PREFS = "sound_settings"
     private const val KEY = "data"
 
-    fun get(context: Context, soundId: String): SoundSettings {
-        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(KEY, null) ?: return SoundSettings()
+    fun get(context: Context, soundId: String): SoundSettings = decode(stored(context), soundId)
+
+    fun set(context: Context, soundId: String, settings: SoundSettings) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        prefs.edit().putString(KEY, withSettings(prefs.getString(KEY, null), soundId, settings)).apply()
+    }
+
+    fun all(context: Context): Map<String, SoundSettings> {
+        val raw = stored(context) ?: return emptyMap()
+        return runCatching {
+            buildMap {
+                JSONObject(raw).keys().forEach { id -> put(id, decode(raw, id)) }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    /** The settings stored for [soundId] in [raw], or the defaults when absent or unreadable. */
+    internal fun decode(raw: String?, soundId: String): SoundSettings {
+        if (raw == null) return SoundSettings()
         return runCatching {
             val obj = JSONObject(raw)
             if (!obj.has(soundId)) return@runCatching SoundSettings()
@@ -43,10 +59,9 @@ object SoundSettingsRepository {
         }.getOrDefault(SoundSettings())
     }
 
-    fun set(context: Context, soundId: String, settings: SoundSettings) {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val obj = runCatching { JSONObject(prefs.getString(KEY, null) ?: "{}") }
-            .getOrDefault(JSONObject())
+    /** [raw] with [soundId] set to [settings]. Default settings are removed, not stored. */
+    internal fun withSettings(raw: String?, soundId: String, settings: SoundSettings): String {
+        val obj = runCatching { JSONObject(raw ?: "{}") }.getOrDefault(JSONObject())
         if (settings == SoundSettings()) {
             obj.remove(soundId)
         } else {
@@ -57,19 +72,9 @@ object SoundSettingsRepository {
                     .put("minGapSec", settings.minGapSec)
             )
         }
-        prefs.edit().putString(KEY, obj.toString()).apply()
+        return obj.toString()
     }
 
-    fun all(context: Context): Map<String, SoundSettings> {
-        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(KEY, null) ?: return emptyMap()
-        return runCatching {
-            val obj = JSONObject(raw)
-            buildMap {
-                obj.keys().forEach { id ->
-                    put(id, get(context, id))
-                }
-            }
-        }.getOrDefault(emptyMap())
-    }
+    private fun stored(context: Context): String? =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
 }

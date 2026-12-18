@@ -20,7 +20,7 @@ data class Layer(
 object SceneRepository {
     const val MAX_LAYERS = 8
 
-    private val records = JsonRecords("scenes", ::parse, ::encode)
+    internal val records = JsonRecords("scenes", ::parse, ::encode)
 
     fun load(context: Context): List<Scene> = records.load(context)
 

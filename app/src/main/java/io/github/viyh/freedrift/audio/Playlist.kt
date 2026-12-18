@@ -46,7 +46,7 @@ fun resolveSoundSource(context: Context, soundId: String): SoundSource? {
 }
 
 object PlaylistRepository {
-    private val records = JsonRecords("playlists", ::parse, ::encode)
+    internal val records = JsonRecords("playlists", ::parse, ::encode)
 
     fun load(context: Context): List<Playlist> = records.load(context)
 
